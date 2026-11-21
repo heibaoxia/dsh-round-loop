@@ -10,22 +10,37 @@ context: |
         等这一小块真的做完，再发【收尾句】（把结果写回任务文档），然后进入下一轮。
         直到清单清空、或人叫停、或连续空转。
 
-  一轮的五个状态：ready（待下一轮）→ running（正在执行）→ closing（正在回写）
-        → ready（round+1）。异常进 blocked（卡住等你）；清单清空进 done。
-        谁写哪个状态是硬规矩：ready→running、closing、blocked、done 由插件写；
-        「这一小块做完了」由作者权威判定，不是让 agent 说一句「我完成了」。
+  文档就是唯一状态：插件不存轮次，每 1–2 秒读一次文档顶部的状态块，按状态决定动作。
+        重启、换机器、把文档 git 回滚，都接得上。
+
+  六个状态：ready（待下一轮）→ running（正在执行）→ worked（待归档）
+        → closing（正在回写）→ ready（round+1）；清单清空且终验通过进 done（已完成）；
+        异常进 blocked（卡住等你）。
+        所有权是硬规矩：执行方只有两个写权限（running→worked、worked→done），
+        其余转移由插件收口，每次写都带旧状态做比较交换，对不上就不写。
+        done 是唯一「永远不再开对话」的出口：模型可以声明，插件必须复核
+        （清单未勾为 0 加终验命令退出 0），复核不过就改回去。
+
+  完成信号在文档里，不在模型的嘴上：状态写成 worked 才算「活干完了」；
+        清单哈希没动却被写成 worked 就是假完成，不发第二句，直接 blocked。
+        会话的 turn/end 只用来确认「它不再说话了」，不当作完成信号。
 
   文档格式（插件唯一认识的东西，Markdown）：四段 ——
-        ① 顶部 HTML 注释里的状态块（只由插件写）
+        ① 顶部 HTML 注释里的状态块（按所有权写；字段 format/state/round/owner/session/baseline/reason）
         ② ## 目标（一句话，人写，决定「什么样的活算这一块」）
         ③ ## 清单（`- [x]` / `- [ ]` 一行一项，唯一进度源）
         ④ ## 轮次记录（agent 每轮追加一条）
-        其余正文插件不读，原样保留。
+        除状态块与清单的勾选符，插件不改文档任何字节；正文原样保留。
+
+  旧文档用 adopt 转成这个格式：只插入不改写，原文整段沉到下面；已有勾选项直接复用，
+        一条都没有就等人给，模型不许自己编「你做过什么」。写完状态是 blocked、
+        理由「adopt 完成，等人确认」——格式化是准备，不是批准，ready 只能由人显式给。
 
   判定「整份文档做完了」用三票，全部机械判定，不听模型自述：
         ① 清单未勾项为 0（插件自己数，不信文档里的数字）
         ② 单调约束：已勾数只增不减；未勾项不能整条消失（只能人删）；总数可以增
-        ③ 可选的终验命令退出码 0
+        ③ 可选的终验命令退出码 0（命令只从 ~/.dsh/round-loop/ 的配置读，不从文档读——
+           文档是 agent 能改的，让它能改命令等于把这一票作废）
 
   颗粒度不是一个枚举。它是面板上一段自然语言，原样拼进开场句。
         用户可以写「一次 1–2 个 change」，也可以写「大约 200 万 token 上下文能解决的一块」，
@@ -35,13 +50,19 @@ context: |
         对话可以切 change 丢进变更流水线画布，也可以在本仓库里直接读文档干活。
         插件只认文档的四个段落，不认识 change、archive、spec。
 
-  形态：cordis 插件，Node >= 20，ESM，无构建步骤。
-        Host 半身 lib/index.js（工具 + HTTP/SSE 路由 + 轮次 runner），
-        Web 客户端半身 lib/client.js（面板：模板、颗粒度、轮次列表、停按钮）。
-  依赖：DSH 宿主服务 tools、webServer、sessionController、agentPresets、workspaceRegistry、session。
+  形态：三层，共用 lib/core（纯 Node，不认识 DSH）——
+        core：解析 / 判定 / 清单哈希 / 六态转移，全是纯函数，node --test 直接测；
+        CLI：bin/round-loop.mjs，五条命令 adopt / check / status / tick / state，
+             退出码 0 通过、1 格式错、2 声明与证据不符、3 需要人、4 并发冲突。
+             它就是对外接口：不依赖 DSH、不联网、不起子进程，别的 harness 用 exec 调。
+             不做 MCP 服务端：DSH 是 MCP 客户端，插件自己发不出去，另起进程不划算。
+        插件：lib/index.js（Host 半身：注册工具、HTTP/SSE 路由、ticker）、
+             lib/client.js（Web 半身：面板）。
+  依赖：tools、webServer、sessionController。
   参考实现：同级仓库 ../dsh-openspec-pipeline 已经跑通过「建顶层会话 → 投话 → 轮询 turn/end
         → 持久化 → 挂等你 → 值班会话」这一整套，抄它的骨架，不要另起一套。
-  测试：test/*.mjs 是离线回归，用假 ctx，不需要起 DSH；新增行为要配一个脚本，并把跑法写进 README。
+  测试：node --test test/*.test.mjs 是离线回归，用假 ctx，不需要起 DSH；
+        判定逻辑尽量下沉到 core，新增行为要配一条可跑的验收命令，并把跑法写进 README。
   硬约束：两个半身的 apply() 都不许抛异常；inject 只声明必然存在的服务；注册动作单独兜底。
 
 rules:
@@ -60,7 +81,7 @@ rules:
 operations:
   apply:
     guidance:
-      - 只改这个 change 范围里的东西；跑 test/*.mjs 里相关的脚本。
+      - 只改这个 change 范围里的东西；跑 test/*.test.mjs 里相关的脚本。
   archive:
     guidance:
       - 归档前跑 openspec validate <change> --strict。
