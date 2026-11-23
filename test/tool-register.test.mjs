@@ -1,0 +1,99 @@
+// 5.1 验收：round_loop 只有七个 action，描述控制在一屏以内。
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { apply } from '../lib/index.js';
+import { fakeHost, tempDir } from './runner-helpers.mjs';
+
+async function toolDefinition(options = {}) {
+  const workspace = tempDir();
+  const host = fakeHost(options);
+  const dispose = apply(host.ctx, { dir: workspace.configDir, intervalMs: 5000 });
+  try {
+    const definition = host.toolDefs[0];
+    assert.ok(definition, '工具没注册');
+    return { definition, dispose, workspace };
+  } catch (error) {
+    dispose();
+    workspace.cleanup();
+    throw error;
+  }
+}
+
+test('名字与七个动作，不多不少', async () => {
+  const { definition, dispose, workspace } = await toolDefinition();
+  try {
+    assert.equal(definition.name, 'round_loop');
+    assert.deepEqual(definition.parameters.properties.action.enum, [
+      'start',
+      'status',
+      'stop',
+      'resume',
+      'tell',
+      'peek',
+      'format',
+    ]);
+    assert.deepEqual(definition.parameters.required, ['action']);
+  } finally {
+    dispose();
+    workspace.cleanup();
+  }
+});
+
+test('描述一屏读完：少于 1200 字，且不写内部实现细节', async () => {
+  const { definition, dispose, workspace } = await toolDefinition();
+  try {
+    assert.ok(definition.description.length < 1200, `描述 ${definition.description.length} 字，太长了`);
+    assert.doesNotMatch(definition.description, /CAS|比较交换|setInterval|轮询/);
+    // 规则正文不属于工具描述：只留一句话指向随包交付的规则。
+    assert.match(definition.description, /format/);
+    assert.match(definition.description, /round-loop-format/);
+    assert.doesNotMatch(definition.description, /清单怎么切|不许编条目|5–20 条/);
+  } finally {
+    dispose();
+    workspace.cleanup();
+  }
+});
+
+test('format 的参数：doc + items[{text, checked}] + dryRun', async () => {
+  const { definition, dispose, workspace } = await toolDefinition();
+  try {
+    const properties = definition.parameters.properties;
+    assert.equal(properties.items.type, 'array');
+    assert.deepEqual(properties.items.items.required, ['text']);
+    assert.equal(properties.items.items.properties.checked.type, 'boolean');
+    assert.equal(properties.dryRun.type, 'boolean');
+    assert.match(properties.action.description, /format/);
+  } finally {
+    dispose();
+    workspace.cleanup();
+  }
+});
+
+test('不认识的动作：返回中文说明，不抛异常', async () => {
+  const { definition, dispose, workspace } = await toolDefinition();
+  try {
+    const result = await definition.execute({ action: 'run' });
+    assert.equal(typeof result.text, 'string');
+    assert.match(result.text, /不认识的动作/);
+    assert.match(result.text, /start \/ status \/ stop \/ resume \/ tell \/ peek \/ format/);
+  } finally {
+    dispose();
+    workspace.cleanup();
+  }
+});
+
+test('每个动作都返回 { text }，渲染出来是一段文本', async () => {
+  const { definition, dispose, workspace } = await toolDefinition();
+  try {
+    const result = await definition.execute({ action: 'status', doc: workspace.path('nope.md') });
+    assert.equal(typeof result.text, 'string');
+    const rendered = definition.output.render({}, result);
+    assert.equal(rendered[0].type, 'text');
+    assert.equal(rendered[0].text, result.text);
+  } finally {
+    dispose();
+    workspace.cleanup();
+  }
+});

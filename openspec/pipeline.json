@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "name": "未命名流水线",
+  "maxParallel": 1,
+  "pauseAfterNode": false,
+  "defaultProfileId": "",
+  "profiles": [],
+  "supervisor": {
+    "enabled": false,
+    "sessionId": "",
+    "preset": "",
+    "provider": "",
+    "model": "",
+    "effort": "",
+    "lastAt": "",
+    "lastNote": "",
+    "lastError": "",
+    "pending": []
+  },
+  "nodes": [
+    {
+      "id": "start",
+      "kind": "start",
+      "change": "",
+      "x": null,
+      "y": null,
+      "deps": [],
+      "preset": "",
+      "provider": "",
+      "model": "",
+      "effort": "",
+      "prompt": "",
+      "commit": false,
+      "approved": "",
+      "status": "done",
+      "note": "",
+      "sessionId": "",
+      "reviveCount": 0,
+      "updatedAt": ""
+    },
+    {
+      "id": "N2",
+      "kind": "change",
+      "change": "round-loop-doc-format-v2",
+      "x": null,
+      "y": null,
+      "deps": [
+        "start"
+      ],
+      "preset": "ptc",
+      "provider": "packy-deepseek",
+      "model": "deepseek-flash",
+      "effort": "max",
+      "prompt": "",
+      "commit": true,
+      "approved": "2026-11-23T04:25:56.901Z",
+      "status": "running",
+      "note": "",
+      "sessionId": "session-fe6111a7-2d34-4360-9440-b7783f573101",
+      "reviveCount": 0,
+      "updatedAt": "2026-11-23T04:26:39.898Z"
+    }
+  ]
+}

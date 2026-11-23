@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Round loop",
+    "description": "Advances one task document round by round. The state lives in the document; every couple of seconds the plugin reads it and decides whether to open a conversation, wait for silence, send the closing message, or stop. done is written only when the checklist is empty and the final gate exits 0."
+  }
+}
