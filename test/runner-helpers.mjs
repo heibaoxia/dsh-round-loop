@@ -190,6 +190,8 @@ export function fakeHost(options = {}) {
       if (name === 'agents') return { get: (id) => sessions.get(id) ?? null };
       if (name === 'skills') return options.skills ?? null;
       if (name === 'workspaceRegistry') return workspaceRegistry;
+      if (name === 'agentPresets') return options.agentPresets ?? null;
+      if (name === 'llm') return options.llm ?? null;
       return null;
     },
     effect(fn) {

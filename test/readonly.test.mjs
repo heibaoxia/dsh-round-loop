@@ -3,12 +3,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { copyFixture, fileFootprint, runCli, tempWorkspace } from './helpers.mjs';
+import { copyFixture, fileFootprint, runCli, taskDoc, tempWorkspace, writeFile } from './helpers.mjs';
 
 test('status / check 不改盘（哈希与 mtime 都不变）', () => {
   const workspace = tempWorkspace();
   try {
-    const target = copyFixture('ready.md', workspace);
+    const target = workspace.path('current.md');
+    writeFile(target, taskDoc({ items: ['- [x] 一', '- [ ] 二'] }));
     const before = fileFootprint(target);
 
     const status = runCli(['status', target]);

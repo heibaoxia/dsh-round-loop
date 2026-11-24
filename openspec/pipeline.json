@@ -3,8 +3,19 @@
   "name": "未命名流水线",
   "maxParallel": 1,
   "pauseAfterNode": false,
-  "defaultProfileId": "",
-  "profiles": [],
+  "defaultProfileId": "p1795507451393",
+  "profiles": [
+    {
+      "id": "p1795507451393",
+      "name": "一二三",
+      "preset": "ptc",
+      "provider": "packy-deepseek",
+      "model": "deepseek-flash",
+      "effort": "max",
+      "prompt": "",
+      "commit": true
+    }
+  ],
   "supervisor": {
     "enabled": false,
     "sessionId": "",
@@ -41,7 +52,7 @@
     {
       "id": "N2",
       "kind": "change",
-      "change": "round-loop-doc-format-v2",
+      "change": "round-loop-panel-redesign",
       "x": null,
       "y": null,
       "deps": [
@@ -53,12 +64,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-23T04:25:56.901Z",
-      "status": "running",
-      "note": "",
-      "sessionId": "session-fe6111a7-2d34-4360-9440-b7783f573101",
+      "approved": "2026-11-24T08:03:13.947Z",
+      "status": "needs_human",
+      "note": "对话收尾了，但 openspec/changes/round-loop-panel-redesign/ 还在，没归档。\n归档之后会自动接着跑（openspec archive round-loop-panel-redesign -y，或在那个对话里补上），不用再点「开始」；想现在停就点「停止」。",
+      "sessionId": "session-75685bef-f467-4a9e-9a6d-4fb73ab3f895",
       "reviveCount": 0,
-      "updatedAt": "2026-11-23T04:26:39.898Z"
+      "updatedAt": "2026-11-24T08:23:25.290Z"
     }
   ]
 }

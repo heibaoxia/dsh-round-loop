@@ -75,11 +75,13 @@ test('v2 保留下一步：退出 1，带行号', () => {
   assert.match(problem.message, /第 \d+ 行/);
 });
 
-test('format: 1 四段：退出 0，并提醒可以 adopt 升级', () => {
+test('format: 1 四段：退出 1，说明只接受 format: 2（旧文档只做迁移输入）', () => {
   const check = checkDocument(parseDocument(taskDoc({ format: 1, items: ['- [ ] 一'] })));
-  assert.equal(check.exitCode, 0, JSON.stringify(check.problems));
-  assert.ok(check.warnings.some((warning) => warning.code === 'FORMAT_V1_UPGRADE'));
-  assert.match(check.warnings.map((warning) => warning.message).join('\n'), /adopt 升级到 format: 2/);
+  assert.equal(check.exitCode, 1, JSON.stringify(check.problems));
+  const problem = check.problems.find((entry) => entry.code === 'FORMAT_NOT_CURRENT');
+  assert.ok(problem, '要指出格式不是当前格式');
+  assert.match(problem.message, /format: 1/);
+  assert.match(problem.message, /只接受 format: 2/);
 });
 
 test('progressBaseline：合法的「整数/整数」通过；坏格式退出 1', () => {

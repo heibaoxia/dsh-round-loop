@@ -166,7 +166,7 @@ test('客户端只注册右栏页签：sidebar.right.pane.tab，key 是本插件
   dispose();
 });
 
-test('无 DOM 渲染一遍面板：空状态不抛，留「添加文档」入口', async () => {
+test('无 DOM 渲染一遍面板：空状态不抛，留路径校验入口，顺序是工作区 → 文档 → 设置', async () => {
   const fake = await loadClientWithFakeWindow();
   const plugin = fake.loaded[0].factory(fakeRequire({ render: true }));
   const slots = recordingSlots();
@@ -190,8 +190,16 @@ test('无 DOM 渲染一遍面板：空状态不抛，留「添加文档」入口
   const tree = Body({ sessionId: 'session-nobody', actions: { close() {} } });
   const text = textOf(tree);
   assert.match(text, /轮次循环/);
-  assert.match(text, /添加文档/, '空工作区要有添加入口，不能是空白列表');
-  assert.match(text, /跟着当前对话|还没解析出工作区/);
+  assert.match(text, /工作区/);
+  assert.match(text, /文档路径/, '空工作区要有绝对路径校验入口');
+  assert.match(text, /跟着当前对话/);
+  assert.match(text, /还没有已登记的轮次文档|还没有解析出工作区/);
+  assert.match(text, /新对话设置/);
+  assert.doesNotMatch(text, /直接粘一个目录路径/, '不再提供任意目录路径入口');
+  // 信息层级：工作区 → 文档路径 → 文档列表 → 新对话设置。
+  assert.ok(text.indexOf('工作区') < text.indexOf('文档路径'));
+  assert.ok(text.indexOf('文档路径') < text.indexOf('文档 0'));
+  assert.ok(text.indexOf('文档 0') < text.indexOf('新对话设置'));
 });
 
 test('旧键 dsh-round-loop:doc 首次打开就升级成 panel.v1.<sessionId>', async () => {
@@ -296,4 +304,84 @@ test('面板请求抛错：回 500，轮次继续按文档推进', async () => {
   } finally {
     workspace.cleanup();
   }
+});
+test('选区清理：登记过的工作区保留；旧版任意目录路径回到「跟随当前对话」', async () => {
+  await import('../lib/client.js');
+  const client = globalThis.__ROUND_LOOP_CLIENT__;
+  const workspaces = [{ id: 'ws-a', path: 'F:/repo/a' }];
+
+  assert.deepEqual(client.sanitizeSelection({ root: 'F:/repo/a', doc: 'F:/repo/a/plan.md' }, workspaces), {
+    root: 'F:/repo/a',
+    doc: 'F:/repo/a/plan.md',
+  });
+  assert.deepEqual(client.sanitizeSelection({ root: 'F:\\repo\\a\\', doc: 'x' }, workspaces), {
+    root: 'F:/repo/a',
+    doc: 'x',
+  });
+  assert.deepEqual(client.sanitizeSelection({ root: 'F:/somewhere/else', doc: 'x' }, workspaces), {
+    root: '',
+    doc: 'x',
+  });
+  assert.deepEqual(client.sanitizeSelection({ root: '', doc: 'x' }, workspaces), { root: '', doc: 'x' });
+  assert.equal(client.samePath('F:\\repo\\a', 'f:/repo/a/'), true);
+});
+
+test('设置载荷：任务指令与会话设置分开打包', async () => {
+  await import('../lib/client.js');
+  const client = globalThis.__ROUND_LOOP_CLIENT__;
+  const config = {
+    open: '开场',
+    close: '收尾',
+    granularity: '一次一项',
+    gate: 'pnpm test',
+    maxRounds: 7,
+    preset: 'fast',
+    provider: 'p',
+    model: 'm',
+    effort: 'high',
+  };
+  assert.deepEqual(client.planConfigOf(config), {
+    open: '开场',
+    close: '收尾',
+    granularity: '一次一项',
+    gate: 'pnpm test',
+    maxRounds: 7,
+  });
+  assert.deepEqual(client.sessionOf(config), { preset: 'fast', provider: 'p', model: 'm', effort: 'high' });
+  assert.deepEqual(client.sessionOf({}), { preset: '', provider: '', model: '', effort: '' });
+});
+test('窄栏布局：没有固定宽度或 nowrap，字段都能折成一列', async () => {
+  const fake = await loadClientWithFakeWindow();
+  const plugin = fake.loaded[0].factory(fakeRequire({ render: true }));
+  const slots = recordingSlots();
+  plugin.apply({
+    slots,
+    sidebarRightTabs: recordingTabs(),
+    effect(run) {
+      run();
+    },
+  });
+  const tree = slots.registrations[0].component({ sessionId: 'session-narrow', actions: {} });
+  const nodes = [];
+  const walk = (node) => {
+    if (node === null || node === undefined || node === false) return;
+    if (Array.isArray(node)) {
+      node.forEach(walk);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    nodes.push(node);
+    walk(node.children);
+  };
+  walk(tree);
+  for (const node of nodes) {
+    const style = node.props?.style;
+    if (!style) continue;
+    assert.notEqual(style.whiteSpace, 'nowrap', '窄栏里不许出现 nowrap');
+    for (const key of ['width', 'minWidth']) {
+      const value = style[key];
+      if (typeof value === 'number') assert.ok(value <= 240, key + ' 太宽：' + value);
+    }
+  }
+  assert.ok(nodes.some((node) => node.props?.style?.overflow === 'auto'), '整页纵向滚动而不是横向铺开');
 });

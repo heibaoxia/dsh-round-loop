@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 import { makeRunner, makeDoc, saveConfig, inspect, stampState, tempDir } from './runner-helpers.mjs';
+import { saveTemplate, setDefaultTemplate } from '../lib/config-store.mjs';
 import { TEMPLATE_HINTS } from '../lib/core/template.mjs';
 
 test('开场句：建会话、渲染变量、发消息的顺序都对', async () => {
@@ -158,6 +159,65 @@ test('默认模板：开场要求新 Agent 读文档自选工作，收尾只记�
     assert.match(closing, /## 轮次记录/);
     assert.match(closing, /closing/);
     assert.doesNotMatch(closing, /## 下一步/);
+  } finally {
+    workspace.cleanup();
+  }
+});
+test('全局默认模板给没保存过设置的计划；计划自己存过的设置（含空值）优先', async () => {
+  const workspace = tempDir();
+  try {
+    const defaults = saveTemplate(
+      { name: '默认会话', settings: { preset: 'tpl-preset', provider: 'tpl-provider', model: 'tpl-model', effort: 'low' } },
+      { dir: workspace.configDir },
+    );
+    setDefaultTemplate(defaults.template.id, { dir: workspace.configDir });
+
+    // ① 没保存过会话设置：用全局默认模板。
+    const followed = makeDoc(workspace.dir, 'followed.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, followed, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+    });
+    const first = makeRunner({ configDir: workspace.configDir });
+    assert.equal((await first.runner.tickOne(followed)).action, 'opened');
+    assert.equal(first.calls.create[0].agentPreset, 'tpl-preset');
+    assert.equal(first.calls.create[0].model, 'tpl-model');
+    assert.equal(first.calls.selectModel[0].provider, 'tpl-provider');
+    assert.equal(first.calls.selectModel[0].reasoningEffort, 'low');
+
+    // ② 计划自己保存过：用计划的值，默认模板不参与。
+    const own = makeDoc(workspace.dir, 'own.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, own, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+      preset: 'own-preset',
+      provider: '',
+      model: '',
+      effort: '',
+    });
+    const second = makeRunner({ configDir: workspace.configDir });
+    assert.equal((await second.runner.tickOne(own)).action, 'opened');
+    assert.equal(second.calls.create[0].agentPreset, 'own-preset');
+    assert.equal('model' in second.calls.create[0], false, '计划没填模型就不传');
+    assert.equal(second.calls.selectModel.length, 0, '没 provider+model 就不选模型');
+
+    // ③ 计划显式存了空值：压过默认模板，跟随宿主默认。
+    const blank = makeDoc(workspace.dir, 'blank.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, blank, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+      preset: '',
+      provider: '',
+      model: '',
+      effort: '',
+    });
+    const third = makeRunner({ configDir: workspace.configDir });
+    assert.equal((await third.runner.tickOne(blank)).action, 'opened');
+    assert.equal('agentPreset' in third.calls.create[0], false, '空值就是跟随宿主默认');
+    assert.equal(third.calls.selectModel.length, 0);
   } finally {
     workspace.cleanup();
   }

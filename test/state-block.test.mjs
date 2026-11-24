@@ -105,10 +105,11 @@ test('state: in-progress 判 STATE_INVALID，并列出六个合法值', () => {
   for (const state of STATES) assert.match(problems[0].message, new RegExp(state));
 });
 
-test('四段齐全的文档 check 通过（退出码 0）', () => {
+test('四段齐全的 v1 文档 check 退出 1（当前只跑 v2）', () => {
   const doc = parseDocument(readFixture('ready.md'));
   const result = checkDocument(doc);
-  assert.equal(result.exitCode, 0);
+  assert.equal(result.exitCode, 1);
+  assert.ok(result.problems.some((problem) => problem.code === 'FORMAT_NOT_CURRENT'));
   assert.equal(result.counts.total, 5);
   assert.equal(result.counts.done, 2);
 });

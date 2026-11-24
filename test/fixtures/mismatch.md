@@ -1,5 +1,5 @@
 <!-- round-loop
-format: 1
+format: 2
 state: done
 round: 3
 baseline: 0123456789abcdef
@@ -16,6 +16,8 @@ baseline: 0123456789abcdef
 - [ ] 实现 parseDoc
 - [ ] 实现 adopt
 - [ ] 写 README
+
+## 已归档
 
 ## 轮次记录
 

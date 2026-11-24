@@ -44,10 +44,11 @@ test('归档区里的条目不带勾选框时，archiveHash 对得上就通过',
   assert.equal(checkDocument(parseDocument(text)).exitCode, 0);
 });
 
-test('v1 文档里出现 - [~]：同样只报 suspect，不改判断', () => {
+test('v1 文档里出现 - [~]：suspect 照报，但整体仍按旧格式退出 1', () => {
   const doc = parseDocument(taskDoc({ format: 1, items: ['- [x] 一', '- [~] 二'] }));
   const check = checkDocument(doc);
-  assert.equal(check.exitCode, 0);
+  assert.equal(check.exitCode, 1);
+  assert.ok(check.problems.some((problem) => problem.code === 'FORMAT_NOT_CURRENT'));
   assert.ok(check.suspects.length > 0);
   assert.equal(doc.counts.done, 1);
 });

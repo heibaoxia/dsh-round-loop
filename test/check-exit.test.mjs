@@ -2,6 +2,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   copyFixture,
@@ -15,7 +16,9 @@ import {
 test('三份夹具分别退出 0 / 1 / 2', () => {
   const workspace = tempWorkspace();
   try {
-    const pass = runCli(['check', copyFixture('ready.md', workspace, 'pass.md')]);
+    const passPath = workspace.path('pass.md');
+    writeFile(passPath, taskDoc({ items: ['- [ ] 一'] }));
+    const pass = runCli(['check', passPath]);
     assert.equal(pass.code, 0, pass.stderr);
     assert.match(pass.stdout, /通过/);
 
@@ -31,6 +34,23 @@ test('三份夹具分别退出 0 / 1 / 2', () => {
   }
 });
 
+test('format: 1 旧文档：退出 1，说明只接受 format: 2，文件一个字节都不动', () => {
+  const workspace = tempWorkspace();
+  try {
+    const target = copyFixture('ready.md', workspace);
+    const before = fs.readFileSync(target);
+    const mtime = fs.statSync(target).mtimeMs;
+    const result = runCli(['check', target]);
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /format: 1/);
+    assert.match(result.stderr, /只接受 format: 2/);
+    assert.equal(fs.readFileSync(target).equals(before), true, 'check 不改旧文档');
+    assert.equal(fs.statSync(target).mtimeMs, mtime, 'check 不碰 mtime');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
 test('format: 99 退出 1，并说明只认识哪个版本', () => {
   const workspace = tempWorkspace();
   try {
@@ -39,7 +59,7 @@ test('format: 99 退出 1，并说明只认识哪个版本', () => {
     const result = runCli(['check', target]);
     assert.equal(result.code, 1);
     assert.match(result.stderr, /format: 99 不认识/);
-    assert.match(result.stderr, /format: 1/);
+    assert.match(result.stderr, /format: 2/);
   } finally {
     workspace.cleanup();
   }

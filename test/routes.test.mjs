@@ -14,6 +14,7 @@ import {
   fakeHost,
   fakeReq,
   fakeRes,
+  loadConfig,
   makeDoc,
   saveConfig,
   setMtime,
@@ -86,6 +87,8 @@ test('/state：读文档与配置，返回 JSON', async () => {
 test('/action save：只写配置，不碰任务文档', async () => {
   const context = await setup();
   try {
+    // 新面板里登记是独立一步；save 只改已登记文档的设置。
+    saveConfig(context.workspace.configDir, context.docPath, {});
     const before = fs.readFileSync(context.docPath);
     const req = fakeReq({
       url: '/round-loop/api/action',
@@ -293,10 +296,10 @@ test('/workspaces：列出登记过的工作区，标出有文档 / 在跑 / 当
   }
 });
 
-test('/docs：工作区解析三级回退（面板选的 > 会话所在 > 上次打开的）', async () => {
+test('/docs：工作区解析只认「面板选的已登记工作区 > 当前会话所在」，不回退', async () => {
   const context = await panelSetup();
   try {
-    // ① 面板选的：带了 root 就用它，哪怕当前会话在别的目录。
+    // ① 面板选的已登记工作区：带了 root 就用它，哪怕当前会话在别的目录。
     const picked = await request(
       context.route,
       `/round-loop/api/docs?${query({ root: context.roots.b, sessionId: 's-a' })}`,
@@ -306,7 +309,7 @@ test('/docs：工作区解析三级回退（面板选的 > 会话所在 > 上次
     assert.equal(picked.body.root, normalizePath(context.roots.b));
     assert.deepEqual(picked.body.rows.map((row) => row.rel), ['b1.md']);
 
-    // ② 会话所在：没给 root，会话在 ws-a，且 ws-a 里有文档。
+    // ② 跟随当前对话：没给 root，会话在 ws-a。
     const followed = await request(context.route, `/round-loop/api/docs?${query({ sessionId: 's-a' })}`);
     assert.equal(followed.body.rootFrom, 'session');
     assert.equal(followed.body.root, normalizePath(context.roots.a));
@@ -316,6 +319,7 @@ test('/docs：工作区解析三级回退（面板选的 > 会话所在 > 上次
     assert.equal(blocked.state, 'blocked');
     assert.equal(blocked.reasonText, '人叫停');
     assert.equal(blocked.canFormat, true);
+    assert.equal(blocked.canCopy, true);
     assert.equal(blocked.done, 1);
     assert.equal(blocked.total, 2);
     const running = followed.body.rows.find((row) => row.rel === 'a2.md');
@@ -323,11 +327,25 @@ test('/docs：工作区解析三级回退（面板选的 > 会话所在 > 上次
     assert.equal(running.canFormat, false, '跑着的文档不能洗');
     assert.match(running.formatBlockedReason, /running/);
 
-    // ③ 上次打开的：会话在 ws-c，但 ws-c 里一份文档都没有 → 落到上一次打开的 ws-a。
-    const fallenBack = await request(context.route, `/round-loop/api/docs?${query({ sessionId: 's-c' })}`);
-    assert.equal(fallenBack.body.rootFrom, 'last');
-    assert.equal(fallenBack.body.root, normalizePath(context.roots.a));
-    assert.equal(fallenBack.body.rows.length, 2, '不能因为当前工作区空就显示空列表');
+    // ③ 当前工作区没有文档：留在原工作区显示空列表，绝不跳到上次打开的 ws-a。
+    const empty = await request(context.route, `/round-loop/api/docs?${query({ sessionId: 's-c' })}`);
+    assert.equal(empty.body.rootFrom, 'session');
+    assert.equal(empty.body.root, normalizePath(context.roots.c));
+    assert.deepEqual(empty.body.rows, [], '空工作区就是空列表');
+
+    // ④ 未登记的目录（旧版面板粘进来的路径）：不认，回到当前会话的工作区。
+    const legacy = await request(
+      context.route,
+      `/round-loop/api/docs?${query({ root: context.roots.outside, sessionId: 's-a' })}`,
+    );
+    assert.equal(legacy.body.rootFrom, 'session');
+    assert.equal(legacy.body.root, normalizePath(context.roots.a));
+
+    // ⑤ 没有会话、也没有工作区：空状态，不是任何历史路径。
+    const none = await request(context.route, '/round-loop/api/docs');
+    assert.equal(none.body.rootFrom, 'none');
+    assert.equal(none.body.root, '');
+    assert.deepEqual(none.body.rows, []);
   } finally {
     context.close();
   }
@@ -476,5 +494,189 @@ test('/action format dryRun：字节与 mtime 都不变', async () => {
     assert.equal(fs.statSync(plain).mtimeMs, mtime, 'dryRun 不许碰 mtime');
   } finally {
     context.close();
+  }
+});
+test('/action format-copy：预览不写文件也不登记；确认只写同目录副本、源文件原样', async () => {
+  const context = await panelSetup();
+  try {
+    const source = writeDoc(context.roots.a, 'legacy.md', readFixture('plain.md'));
+    const target = path.join(context.roots.a, 'legacy.round-loop.md');
+    const before = fs.readFileSync(source);
+    const mtime = fs.statSync(source).mtimeMs;
+    const items = [{ text: '一件事', checked: false }];
+
+    const preview = await request(context.route, '/round-loop/api/action', {
+      action: 'format-copy',
+      doc: source,
+      dryRun: true,
+      items,
+    });
+    assert.equal(preview.done, true);
+    assert.equal(preview.body.ok, true, preview.body.text);
+    assert.equal(preview.body.dryRun, true);
+    assert.equal(preview.body.target, target);
+    assert.equal(fs.existsSync(target), false, '预览不写副本');
+    assert.equal(loadConfig(context.configDir, source).exists, false, '预览不登记文档');
+
+    const written = await request(context.route, '/round-loop/api/action', {
+      action: 'format-copy',
+      doc: source,
+      items,
+      expectSourceHash: preview.body.sourceHash,
+    });
+    assert.equal(written.done, true);
+    assert.equal(written.body.ok, true, written.body.text);
+    assert.equal(written.body.written, true);
+    assert.equal(written.body.canUse, true);
+    assert.equal(fs.existsSync(target), true);
+    assert.equal(fs.readFileSync(source).equals(before), true, '源文件字节不变');
+    assert.equal(fs.statSync(source).mtimeMs, mtime, '源文件 mtime 不变');
+    assert.equal(loadConfig(context.configDir, source).exists, false, '写副本本身不登记');
+
+    // 再预览一次：目标已存在就拒绝，不覆盖。
+    const conflict = await request(context.route, '/round-loop/api/action', {
+      action: 'format-copy',
+      doc: source,
+      dryRun: true,
+      items,
+    });
+    assert.equal(conflict.body.ok, false);
+    assert.equal(conflict.body.reason, 'target-exists');
+    assert.match(conflict.body.text, /不会覆盖/);
+  } finally {
+    context.close();
+  }
+});
+
+test('只读校验与登记分开：不存在 / 读不到 / v1 / 格式错都不写配置，通过后才登记', async () => {
+  const context = await panelSetup();
+  try {
+    const missing = path.join(context.roots.a, 'no-such.md');
+    const unreadable = path.join(context.roots.a, 'a-directory.md');
+    fs.mkdirSync(unreadable, { recursive: true });
+    const legacy = writeDoc(context.roots.a, 'legacy-v1.md', readFixture('ready.md'));
+    const malformed = writeDoc(context.roots.a, 'malformed.md', '# 计划\n\n没有状态块，也没有小节。\n');
+    const good = makeDoc(context.roots.a, 'good.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+
+    for (const [label, docPath] of [
+      ['不存在', missing],
+      ['读不到', unreadable],
+      ['v1', legacy],
+      ['格式错', malformed],
+    ]) {
+      const result = await request(context.route, '/round-loop/api/action', { action: 'check', doc: docPath });
+      assert.equal(result.done, true);
+      assert.equal(result.body.passed, false, `${label} 的 check 不该通过`);
+      assert.equal(result.body.readOnly, true);
+      assert.equal(loadConfig(context.configDir, docPath).exists, false, `${label}：check 不许登记`);
+
+      const register = await request(context.route, '/round-loop/api/action', { action: 'register', doc: docPath });
+      assert.equal(register.body.ok, false, `${label} 不许登记`);
+      assert.equal(register.body.registered, false);
+      assert.equal(loadConfig(context.configDir, docPath).exists, false, `${label}：register 失败不写配置`);
+    }
+
+    const pass = await request(context.route, '/round-loop/api/action', { action: 'check', doc: good });
+    assert.equal(pass.body.passed, true);
+    assert.equal(loadConfig(context.configDir, good).exists, false, '校验通过也不等于登记');
+
+    const saveBeforeRegister = await request(context.route, '/round-loop/api/action', {
+      action: 'save',
+      doc: good,
+      config: { open: '开场', close: '收尾' },
+    });
+    assert.equal(saveBeforeRegister.body.ok, false, '保存设置不能顺带登记');
+    assert.equal(loadConfig(context.configDir, good).exists, false);
+
+    const registered = await request(context.route, '/round-loop/api/action', { action: 'register', doc: good });
+    assert.equal(registered.done, true);
+    assert.equal(registered.body.ok, true, registered.body.text);
+    assert.equal(registered.body.registered, true);
+    assert.equal(loadConfig(context.configDir, good).exists, true, '显式登记才写配置');
+    assert.equal(registered.body.snapshot.state, 'ready');
+  } finally {
+    context.close();
+  }
+});
+test('浏览工作区只改文档范围：切到 W2 后启动 W1 的文档，新会话仍用计划配置或文档目录', async () => {
+  const workspace = tempDir('round-loop-scope-');
+  try {
+    const rootA = path.join(workspace.dir, 'ws-a');
+    const rootB = path.join(workspace.dir, 'ws-b');
+    const planWorkspace = path.join(workspace.dir, 'plan-workspace');
+    for (const dir of [rootA, rootB, planWorkspace]) fs.mkdirSync(dir, { recursive: true });
+    const configDir = path.join(workspace.dir, 'config');
+
+    const docWithWorkspace = makeDoc(rootA, 'with-ws.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    const docWithoutWorkspace = makeDoc(rootA, 'no-ws.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    saveConfig(configDir, docWithWorkspace, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+      workspace: planWorkspace,
+    });
+    saveConfig(configDir, docWithoutWorkspace, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+    });
+
+    const workspaces = [
+      { id: 'ws-a', title: 'A', path: rootA },
+      { id: 'ws-b', title: 'B', path: rootB },
+    ];
+    const created = [];
+    const workspaceRegistry = {
+      async list() {
+        return workspaces;
+      },
+      async create(target, title) {
+        created.push(target);
+        return { id: `ws-created-${created.length}`, path: target, title };
+      },
+    };
+    const host = fakeHost({
+      workspaces,
+      workspaceRegistry,
+      sessions: new Map([['s-a', { id: 's-a', header: { cwd: rootA } }]]),
+    });
+    const dispose = apply(host.ctx, { dir: configDir, intervalMs: 50 });
+    try {
+      const route = host.routes[0];
+      // 面板先切到 W2（只是浏览范围）。
+      const browsing = await request(route, `/round-loop/api/docs?${query({ root: rootB, sessionId: 's-a' })}`);
+      assert.equal(browsing.body.root, normalizePath(rootB));
+      assert.equal(loadConfig(configDir, docWithWorkspace).config.workspace, planWorkspace, '切工作区不写计划配置');
+
+      const started = await request(route, '/round-loop/api/action', {
+        action: 'start',
+        doc: docWithWorkspace,
+        config: { open: '推进 {{doc}}', close: '收尾 {{doc}}', granularity: '一次一项', gate: '', maxRounds: 20 },
+      });
+      assert.equal(started.body.ok, true, started.body.text);
+      for (let index = 0; index < 100 && created.length === 0; index += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(created.length, 1, '下一拍应该开一轮');
+      assert.equal(created[0], planWorkspace, '新会话用计划配置的工作区，不是面板正在浏览的 W2');
+      assert.equal(loadConfig(configDir, docWithWorkspace).config.workspace, planWorkspace, '开轮也不改写计划工作区');
+
+      // 没配 workspace 的计划：用文档所在目录（ws-a），仍然不是 W2。
+      const second = await request(route, '/round-loop/api/action', {
+        action: 'start',
+        doc: docWithoutWorkspace,
+        config: { open: '推进 {{doc}}', close: '收尾 {{doc}}', granularity: '一次一项', gate: '', maxRounds: 20 },
+      });
+      assert.equal(second.body.ok, true, second.body.text);
+      for (let index = 0; index < 100 && host.calls.create.length < 2; index += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(host.calls.create.length, 2);
+      assert.equal(host.calls.create[1].workspaceId, 'ws-a', '没配 workspace 就用文档所在目录（ws-a），不是 W2');
+    } finally {
+      dispose();
+    }
+  } finally {
+    workspace.cleanup();
   }
 });
