@@ -52,7 +52,7 @@
     {
       "id": "N2",
       "kind": "change",
-      "change": "round-loop-panel-redesign",
+      "change": "round-loop-session-monitor",
       "x": null,
       "y": null,
       "deps": [
@@ -64,12 +64,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-24T08:03:13.947Z",
+      "approved": "2026-11-25T11:26:22.677Z",
       "status": "needs_human",
-      "note": "对话收尾了，但 openspec/changes/round-loop-panel-redesign/ 还在，没归档。\n归档之后会自动接着跑（openspec archive round-loop-panel-redesign -y，或在那个对话里补上），不用再点「开始」；想现在停就点「停止」。",
-      "sessionId": "session-75685bef-f467-4a9e-9a6d-4fb73ab3f895",
+      "note": "对话收尾了，但 openspec/changes/round-loop-session-monitor/ 还在，没归档。\n归档之后会自动接着跑（openspec archive round-loop-session-monitor -y，或在那个对话里补上），不用再点「开始」；想现在停就点「停止」。",
+      "sessionId": "session-ed1f923b-5fbb-473f-9528-e284c39745bf",
       "reviveCount": 0,
-      "updatedAt": "2026-11-24T08:23:25.290Z"
+      "updatedAt": "2026-11-25T11:43:44.768Z"
     }
   ]
 }

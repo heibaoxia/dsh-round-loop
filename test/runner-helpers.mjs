@@ -78,7 +78,7 @@ export function makeReadOnly(filePath) {
 }
 
 export function fakeController(options = {}) {
-  const calls = { create: [], prompt: [], selectModel: [], cancel: [] };
+  const calls = { create: [], prompt: [], selectModel: [], cancel: [], state: [] };
   let counter = 0;
   const controller = {
     async create(args) {
@@ -102,6 +102,18 @@ export function fakeController(options = {}) {
     cancel(args) {
       calls.cancel.push(args);
       return true;
+    },
+    /** 宿主的被动会话状态：默认「没有活动 Agent」，够验证 inactive 那条分支。 */
+    async state(args) {
+      calls.state.push(args);
+      if (options.stateDelay) await new Promise((resolve) => setTimeout(resolve, options.stateDelay));
+      if (options.stateError) {
+        const error = new Error(options.stateError);
+        if (options.stateErrorCode) error.code = options.stateErrorCode;
+        throw error;
+      }
+      const value = typeof options.state === 'function' ? options.state(args) : options.state;
+      return value ?? { cursor: 0, active: false, running: false, queue: null, pendingInput: [] };
     },
   };
   return { controller, calls };
@@ -146,6 +158,7 @@ export function makeRunner(options = {}) {
     now: options.now,
     clock: options.clock,
     settings: options.settings ?? {},
+    sessionSampleTimeoutMs: options.sessionSampleTimeoutMs,
   });
   return { runner, controller: controllerBundle.controller, calls: controllerBundle.calls, sessions };
 }

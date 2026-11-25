@@ -18,6 +18,7 @@ import {
   makeDoc,
   saveConfig,
   setMtime,
+  stampState,
   tempDir,
   writeDoc,
 } from './runner-helpers.mjs';
@@ -348,6 +349,79 @@ test('/docs：工作区解析只认「面板选的已登记工作区 > 当前会
     assert.deepEqual(none.body.rows, []);
   } finally {
     context.close();
+  }
+});
+
+test('/state /docs /events：都返回同一份当前轮对照（文档阶段 + 会话阶段 + 对齐结果）', async () => {
+  const workspace = tempDir('round-loop-monitor-');
+  const docPath = makeDoc(workspace.dir, 'live.md', { state: 'running', round: 0, items: ['- [ ] 一'] });
+  stampState(docPath, (model) => {
+    model.state = 'running';
+    model.round = 0;
+    model.session = 'session-live';
+    model.owner = null;
+  });
+  saveConfig(workspace.configDir, docPath, {});
+  const host = fakeHost({
+    workspaces: [{ id: 'ws-live', title: '工作区', path: workspace.dir }],
+    controller: { state: { cursor: 4, active: true, running: false, queue: null, pendingInput: ['question'] } },
+  });
+  // 50 毫秒一拍，让 ticker 在测试里真的采到一次会话状态。
+  const dispose = apply(host.ctx, { dir: workspace.configDir, intervalMs: 50 });
+  const route = host.routes[0];
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  try {
+    const before = fs.readFileSync(docPath);
+    let body = null;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      const result = await request(route, `/round-loop/api/state?doc=${encodeURIComponent(docPath)}`);
+      body = result.body;
+      if (body?.monitor?.session?.status === 'active') break;
+      await sleep(100);
+    }
+    assert.ok(body, '/state 要在 3 秒内回应');
+    assert.equal(body.monitor.session.status, 'active', '要在 6 秒内采到一次会话状态');
+    assert.equal(body.monitor.round, 1);
+    assert.equal(body.monitor.docStage.text, '进行中');
+    assert.equal(body.monitor.sessionId, 'session-live');
+    assert.equal(body.monitor.session.status, 'active');
+    assert.equal(body.monitor.session.label, '运行中');
+    assert.equal(body.monitor.session.detail, '等待输入', '待输入只做细节，不改活动结论');
+    assert.equal(body.monitor.alignment.text, '对齐正常');
+    assert.equal(body.monitor.alignment.attention, false);
+    assert.ok(body.monitor.sampledAt, '要带采样时间');
+    assert.equal(fs.readFileSync(docPath).equals(before), true, '监测一个字节都不许写文档');
+
+    // 列表行与详情用同一份视图。
+    const docs = await request(
+      route,
+      `/round-loop/api/docs?${query({ root: workspace.dir, sessionId: 'session-looker' })}`,
+    );
+    assert.equal(docs.body.rows.length, 1);
+    const row = docs.body.rows[0];
+    assert.equal(row.monitor.round, 1);
+    assert.equal(row.monitor.session.label, '运行中');
+    assert.equal(row.monitor.alignment.text, '对齐正常');
+
+    // SSE 推的也是同一份快照。
+    const sseReq = fakeReq({ url: `/round-loop/api/events?doc=${encodeURIComponent(docPath)}` });
+    const sseRes = fakeRes();
+    route.handler(sseReq, sseRes);
+    assert.equal(await waitFor(() => sseRes.chunks.length >= 2), true);
+    const frame = sseRes
+      .body()
+      .split('\n\n')
+      .map((chunk) => chunk.replace(/^data: /, '').trim())
+      .filter((chunk) => chunk.startsWith('{'))
+      .map((chunk) => JSON.parse(chunk))[0];
+    assert.equal(frame.ok, true);
+    assert.equal(frame.monitor.round, 1);
+    assert.equal(frame.monitor.session.label, '运行中');
+    assert.equal(frame.monitor.alignment.code, 'normal');
+    sseReq.emit('close');
+  } finally {
+    dispose();
+    workspace.cleanup();
   }
 });
 
