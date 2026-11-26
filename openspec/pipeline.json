@@ -65,11 +65,11 @@
       "prompt": "",
       "commit": true,
       "approved": "2026-11-25T11:26:22.677Z",
-      "status": "needs_human",
-      "note": "对话收尾了，但 openspec/changes/round-loop-session-monitor/ 还在，没归档。\n归档之后会自动接着跑（openspec archive round-loop-session-monitor -y，或在那个对话里补上），不用再点「开始」；想现在停就点「停止」。",
+      "status": "done",
+      "note": "归档了（archive/2026-11-25-round-loop-session-monitor），自动接着往下跑\n已提交 9474a8c",
       "sessionId": "session-ed1f923b-5fbb-473f-9528-e284c39745bf",
       "reviveCount": 0,
-      "updatedAt": "2026-11-25T11:43:44.768Z"
+      "updatedAt": "2026-11-25T12:26:44.525Z"
     }
   ]
 }
