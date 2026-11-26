@@ -107,7 +107,7 @@ test('/action save：只写配置，不碰任务文档', async () => {
     assert.equal(res.statusCode, 200);
     const payload = res.json();
     assert.equal(payload.ok, true);
-    assert.match(payload.text, /配置已保存/);
+    assert.match(payload.text, /任务指令已保存/);
     assert.equal(fs.readFileSync(context.docPath).equals(before), true, '配置不许落进文档');
     assert.equal(payload.config.maxRounds, 7);
   } finally {
@@ -790,5 +790,330 @@ test('浏览工作区只改文档范围：切到 W2 后启动 W1 的文档，新
     }
   } finally {
     workspace.cleanup();
+  }
+});
+
+// ---------- 单计划监控窗口：/plan、/plan/events、/dialog、load-plan ----------
+
+/** 两个工作区、两个会话：面板的 /plan 只认会话所在的那一个。 */
+async function planSetup(options = {}) {
+  const base = tempDir('round-loop-plan-view-');
+  const root = path.join(base.dir, 'ws');
+  const otherRoot = path.join(base.dir, 'other');
+  fs.mkdirSync(root, { recursive: true });
+  fs.mkdirSync(otherRoot, { recursive: true });
+  const configDir = path.join(base.dir, 'config');
+  const sessions = new Map([
+    ['s-a', { id: 's-a', header: { cwd: root } }],
+    ['s-other', { id: 's-other', header: { cwd: otherRoot } }],
+  ]);
+  const host = fakeHost({
+    workspaces: [
+      { id: 'ws-a', title: '工作区 A', path: root },
+      { id: 'ws-other', title: '工作区 B', path: otherRoot },
+    ],
+    sessions,
+    ...options,
+  });
+  const dispose = apply(host.ctx, { dir: configDir, intervalMs: 5000 });
+  return {
+    base,
+    root,
+    otherRoot,
+    configDir,
+    host,
+    route: host.routes[0],
+    docs: fs.mkdirSync(path.join(base.dir, 'docs'), { recursive: true }),
+    close() {
+      dispose();
+      base.cleanup();
+    },
+  };
+}
+
+test('/plan：工作区跟着当前对话走；没有 plan.md 就是空状态，解析不出工作区又是另一种', async () => {
+  const context = await planSetup();
+  try {
+    const a = await request(context.route, '/round-loop/api/plan?sessionId=s-a');
+    assert.equal(a.status, 200);
+    assert.equal(a.body.ok, true);
+    assert.equal(a.body.root, normalizePath(context.root));
+    assert.equal(a.body.rootFrom, 'session');
+    assert.equal(a.body.workspaceName, '工作区 A');
+    assert.equal(a.body.plan.state, 'empty', '没有 plan.md 是空状态，不是「读不了」');
+    assert.equal(a.body.plan.exists, false);
+    assert.equal(a.body.plan.path, planPaths(context.root).plan);
+    assert.equal(a.body.plan.snapshot, null);
+    assert.match(a.body.plan.message, /还不存在/);
+
+    const other = await request(context.route, '/round-loop/api/plan?sessionId=s-other');
+    assert.equal(other.body.root, normalizePath(context.otherRoot));
+    assert.equal(other.body.workspaceName, '工作区 B');
+    assert.equal(other.body.plan.state, 'empty', '另一个工作区没有跟着显示 A 的计划');
+
+    const none = await request(context.route, '/round-loop/api/plan');
+    assert.equal(none.body.rootFrom, 'none');
+    assert.equal(none.body.plan.state, 'none');
+    assert.match(none.body.plan.message, /还没有解析出工作区/);
+  } finally {
+    context.close();
+  }
+});
+
+test('/action load-plan：把通过的文档原样放进 round-loop/plan.md，源文件字节与 mtime 都不动', async () => {
+  const context = await planSetup();
+  try {
+    const docs = path.join(context.base.dir, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const source = makeDoc(docs, 'source.md', { state: 'ready', round: 0, items: ['- [ ] 一', '- [x] 二'] });
+    const before = fs.readFileSync(source);
+    const mtime = fs.statSync(source).mtimeMs;
+    const plan = planPaths(context.root);
+
+    const loaded = await request(context.route, '/round-loop/api/action', {
+      action: 'load-plan',
+      doc: source,
+      sessionId: 's-a',
+    });
+    assert.equal(loaded.body.ok, true, loaded.body.message);
+    assert.equal(loaded.body.target, plan.plan);
+    assert.equal(loaded.body.written, true);
+    assert.equal(loaded.body.registered, true);
+    assert.equal(fs.readFileSync(plan.plan, 'utf8'), before.toString('utf8'), '内容原样搬进计划位');
+    assert.equal(fs.readFileSync(source).equals(before), true, '源文件字节不变');
+    assert.equal(fs.statSync(source).mtimeMs, mtime, '源文件 mtime 不变');
+    assert.equal(loadConfig(context.configDir, plan.plan).exists, true, '加载后自动登记，设置按固定路径沿用');
+
+    const view = await request(context.route, '/round-loop/api/plan?sessionId=s-a');
+    assert.equal(view.body.plan.state, 'loaded');
+    assert.equal(view.body.plan.snapshot.state, 'ready');
+    assert.equal(view.body.plan.snapshot.done, 1);
+    assert.equal(view.body.plan.snapshot.total, 2);
+    assert.equal(view.body.plan.snapshot.round, 1);
+    assert.equal(view.body.plan.source, source, '来源记在 plan.json 里');
+  } finally {
+    context.close();
+  }
+});
+
+test('/action load-plan：源就是计划本身时只校验不写；读不了的文档一个字节都不搬', async () => {
+  const context = await planSetup();
+  try {
+    const docs = path.join(context.base.dir, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const plan = planPaths(context.root);
+    const source = makeDoc(docs, 'first.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    const first = await request(context.route, '/round-loop/api/action', { action: 'load-plan', doc: source, sessionId: 's-a' });
+    assert.equal(first.body.ok, true, first.body.message);
+    const written = fs.readFileSync(plan.plan, 'utf8');
+
+    // 再加载一次「计划自己」：只是确认，不写盘、不归档。
+    const again = await request(context.route, '/round-loop/api/action', {
+      action: 'load-plan',
+      doc: plan.plan,
+      sessionId: 's-a',
+    });
+    assert.equal(again.body.ok, true, again.body.message);
+    assert.equal(again.body.alreadyLoaded, true);
+    assert.equal(again.body.written, false);
+    assert.equal(again.body.archived, '');
+    assert.equal(fs.readFileSync(plan.plan, 'utf8'), written);
+
+    // 坏文档：拒绝，计划原样。
+    const bad = writeDoc(docs, 'bad.md', ['# 什么也不是', '', '- 一行正文', ''].join('\n'));
+    const refused = await request(context.route, '/round-loop/api/action', {
+      action: 'load-plan',
+      doc: bad,
+      sessionId: 's-a',
+    });
+    assert.equal(refused.body.ok, false);
+    assert.equal(refused.body.reason, 'invalid');
+    assert.ok(Array.isArray(refused.body.check.problems));
+    assert.equal(fs.readFileSync(plan.plan, 'utf8'), written, '计划没被换成坏文档');
+  } finally {
+    context.close();
+  }
+});
+
+test('/plan：plan.md 坏了是「读不了」，给出原因与最近一份备份；换一份时旧的先归档', async () => {
+  const context = await planSetup();
+  try {
+    const docs = path.join(context.base.dir, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const plan = planPaths(context.root);
+    const first = makeDoc(docs, 'first.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    await request(context.route, '/round-loop/api/action', { action: 'load-plan', doc: first, sessionId: 's-a' });
+
+    const broken = [stateBlock(), '', '## 目标', '', '- 是一份坏文档。', '', '## 轮次记录', '', '- 2026-11-26 夹具', ''].join('\n');
+    fs.writeFileSync(plan.plan, broken, 'utf8');
+    const unreadable = await request(context.route, '/round-loop/api/plan?sessionId=s-a');
+    assert.equal(unreadable.body.plan.state, 'unreadable');
+    assert.equal(unreadable.body.plan.readable, false);
+    assert.match(unreadable.body.plan.message, /这份计划读不了/);
+    assert.match(unreadable.body.plan.message, /缺少小节 ## 清单/);
+    assert.match(unreadable.body.plan.message, /还没有备份可回滚/, '第一次坏掉时还没有可回滚的备份');
+    assert.equal(unreadable.body.plan.snapshot, null, '读不了就没有轮次快照');
+
+    const second = makeDoc(docs, 'second.md', { state: 'ready', round: 0, items: ['- [ ] 第二份'] });
+    const replaced = await request(context.route, '/round-loop/api/action', {
+      action: 'load-plan',
+      doc: second,
+      sessionId: 's-a',
+    });
+    assert.equal(replaced.body.ok, true, replaced.body.message);
+    assert.notEqual(replaced.body.archived, '', '旧的一份先归档');
+    assert.equal(fs.readFileSync(replaced.body.archived, 'utf8'), broken, '旧计划原样进 archive/');
+    assert.match(fs.readFileSync(plan.plan, 'utf8'), /第二份/);
+
+    // 再坏一次：这次「读不了」里要能指着最近一份备份。
+    fs.writeFileSync(plan.plan, broken, 'utf8');
+    const withBackup = await request(context.route, '/round-loop/api/plan?sessionId=s-a');
+    assert.equal(withBackup.body.plan.state, 'unreadable');
+    assert.ok(withBackup.body.plan.backup, '要报出最近一份备份的路径');
+    assert.ok(String(withBackup.body.plan.message).includes(withBackup.body.plan.backup), '原因里要带着备份路径');
+  } finally {
+    context.close();
+  }
+});
+
+test('/plan/events：先推一帧当前计划，响应不提前结束', async () => {
+  const context = await planSetup();
+  try {
+    const docs = path.join(context.base.dir, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const source = makeDoc(docs, 'live.md', { state: 'blocked', round: 1, reason: 'human-stop', items: ['- [ ] 一', '- [x] 二'] });
+    await request(context.route, '/round-loop/api/action', { action: 'load-plan', doc: source, sessionId: 's-a' });
+
+    const req = fakeReq({ url: '/round-loop/api/plan/events?sessionId=s-a' });
+    const res = fakeRes();
+    context.route.handler(req, res);
+    assert.equal(await waitFor(() => res.chunks.length >= 2), true);
+    assert.match(res.headers['content-type'], /text\/event-stream/);
+    assert.match(res.body(), /retry: 3000/);
+
+    const frame = res
+      .body()
+      .split('\n\n')
+      .map((chunk) => chunk.replace(/^data: /, '').trim())
+      .filter((chunk) => chunk.startsWith('{'))
+      .map((chunk) => JSON.parse(chunk))[0];
+    assert.equal(frame.ok, true);
+    assert.equal(frame.workspaceName, '工作区 A');
+    assert.equal(frame.plan.state, 'loaded');
+    assert.equal(frame.plan.snapshot.state, 'blocked');
+    assert.equal(frame.plan.snapshot.reasonText, '人叫停');
+    assert.equal(res.ended, false, 'SSE 不许提前 end');
+    req.emit('close');
+  } finally {
+    context.close();
+  }
+});
+
+test('/dialog：宿主没有原生对话框时回「不可用」，面板据此禁用「浏览…」', async () => {
+  const context = await planSetup();
+  try {
+    const info = await request(context.route, '/round-loop/api/plan?sessionId=s-a');
+    assert.equal(info.body.dialogAvailable, false, '非 Electron 宿主没有原生对话框');
+
+    const result = await request(context.route, '/round-loop/api/dialog', {});
+    assert.equal(result.done, true);
+    assert.equal(result.status, 200);
+    assert.equal(result.body.ok, false);
+    assert.equal(result.body.available, false);
+    assert.match(result.body.error, /手填绝对路径/);
+  } finally {
+    context.close();
+  }
+});
+
+test('/dialog：有原生对话框时只列 .md，返回选中的绝对路径；取消就回空路径', async () => {
+  const calls = [];
+  const picked = ['F:/docs/picked.md'];
+  const dialog = {
+    async showOpenDialog(options) {
+      calls.push(options);
+      if (picked.length === 0) return { canceled: true, filePaths: [] };
+      return { canceled: false, filePaths: [picked.pop()] };
+    },
+  };
+  const context = await planSetup({ dialog });
+  try {
+    const info = await request(context.route, '/round-loop/api/plan?sessionId=s-a');
+    assert.equal(info.body.dialogAvailable, true);
+
+    const chosen = await request(context.route, '/round-loop/api/dialog', {});
+    assert.equal(chosen.body.ok, true);
+    assert.equal(chosen.body.canceled, false);
+    assert.equal(chosen.body.path, 'F:/docs/picked.md');
+    assert.deepEqual(calls[0].properties, ['openFile']);
+    assert.deepEqual(calls[0].filters, [{ name: 'Markdown', extensions: ['md'] }], '只列 .md');
+
+    const canceled = await request(context.route, '/round-loop/api/dialog', {});
+    assert.equal(canceled.body.ok, true);
+    assert.equal(canceled.body.canceled, true);
+    assert.equal(canceled.body.path, '', '取消不返回路径，也不报错');
+  } finally {
+    context.close();
+  }
+});
+
+test('/action save：一条请求同时写任务指令与会话设置，plan.md 一个字节都不动', async () => {
+  const context = await planSetup();
+  try {
+    const docs = path.join(context.base.dir, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const source = makeDoc(docs, 'save.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    const plan = planPaths(context.root);
+    await request(context.route, '/round-loop/api/action', { action: 'load-plan', doc: source, sessionId: 's-a' });
+    const before = fs.readFileSync(plan.plan);
+
+    const saved = await request(context.route, '/round-loop/api/action', {
+      action: 'save',
+      doc: plan.plan,
+      config: { open: '推进 {{doc}}', close: '收尾 {{doc}}', granularity: '一次一项', gate: 'exit 0', maxRounds: 9 },
+      session: { preset: 'fast', provider: '', model: '', effort: '' },
+    });
+    assert.equal(saved.body.ok, true, saved.body.text);
+    assert.match(saved.body.text, /会话设置已保存/);
+    assert.match(saved.body.text, /任务指令已保存/);
+    assert.equal(saved.body.config.open, '推进 {{doc}}');
+    assert.equal(saved.body.config.maxRounds, 9);
+    assert.equal(saved.body.config.preset, 'fast');
+    assert.equal(saved.body.config.settingsFrom, 'plan');
+    assert.equal(fs.readFileSync(plan.plan).equals(before), true, '设置不许写进 plan.md');
+  } finally {
+    context.close();
+  }
+});
+
+test('/action load-plan：当前计划正在跑时拒绝换计划，plan.md 一个字节都不动', async () => {
+  const context = await planSetup();
+  try {
+    const docs = path.join(context.base.dir, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const plan = planPaths(context.root);
+    const first = makeDoc(docs, 'first.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    await request(context.route, '/round-loop/api/action', { action: 'load-plan', doc: first, sessionId: 's-a' });
+    stampState(plan.plan, (model) => {
+      model.state = 'running';
+      model.round = 1;
+      model.session = 'session-live';
+    });
+    const before = fs.readFileSync(plan.plan);
+
+    const second = makeDoc(docs, 'second.md', { state: 'ready', round: 0, items: ['- [ ] 二'] });
+    const refused = await request(context.route, '/round-loop/api/action', {
+      action: 'load-plan',
+      doc: second,
+      sessionId: 's-a',
+    });
+    assert.equal(refused.body.ok, false);
+    assert.equal(refused.body.refused, true);
+    assert.equal(refused.body.reason, 'plan-busy');
+    assert.match(refused.body.message, /先 stop/);
+    assert.equal(fs.readFileSync(plan.plan).equals(before), true, '正在跑的计划没被挪走');
+    assert.deepEqual(fs.readdirSync(plan.archive), [], '没有归档出新的备份');
+  } finally {
+    context.close();
   }
 });

@@ -65,11 +65,11 @@
       "prompt": "",
       "commit": true,
       "approved": "2026-11-26T03:44:58.270Z",
-      "status": "running",
-      "note": "",
+      "status": "done",
+      "note": "对话跑完了，已归档（archive/2026-11-26-round-loop-plan-store）\n已提交 5ad896e",
       "sessionId": "session-f26beac3-f794-43e5-ac53-911f4a6d3ed7",
       "reviveCount": 0,
-      "updatedAt": "2026-11-26T03:44:58.339Z"
+      "updatedAt": "2026-11-26T03:57:18.903Z"
     },
     {
       "id": "N3",
@@ -86,12 +86,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "",
-      "status": "pending",
+      "approved": "2026-11-26T03:57:21.217Z",
+      "status": "running",
       "note": "",
-      "sessionId": "",
+      "sessionId": "session-6dc52096-3d26-478f-8df0-054a43d1d7c5",
       "reviveCount": 0,
-      "updatedAt": ""
+      "updatedAt": "2026-11-26T03:57:21.276Z"
     }
   ]
 }

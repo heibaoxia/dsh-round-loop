@@ -205,6 +205,7 @@ export function fakeHost(options = {}) {
       if (name === 'workspaceRegistry') return workspaceRegistry;
       if (name === 'agentPresets') return options.agentPresets ?? null;
       if (name === 'llm') return options.llm ?? null;
+      if (name === 'dialog') return options.dialog ?? null;
       return null;
     },
     effect(fn) {

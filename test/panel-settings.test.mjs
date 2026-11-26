@@ -1,55 +1,34 @@
-// 4.3 验收（面板侧）：新对话设置从宿主目录联动、模板与计划设置都能保存，任务指令常驻可见。
+// 3.1–3.4 / 4.1–4.3 验收（面板侧）：两个弹窗的行为与载荷。
 //
 // 面板是 React 组件，这里不装 DOM：
-//   · 用一个按顺序喂 state 的假 React 渲染出整棵元素树；
-//   · 点按钮就是直接调它的 onClick，再检查发出去的 POST 载荷；
-//   · 名单/标签/顺序都从渲染出来的文本里断言。
+//   · createLivePanel 会真的存 state：点按钮 → 重新渲染，能验「关弹窗要先确认」这类连锁反应；
+//   · 请求用假 fetch 记下 url 与 body，只断言发出去的东西。
+// Esc、打开时聚焦、关闭回焦是「真机」项（任务 3.1 / 4.3 的验证口径写的是真机），这里不假装跑过。
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const DOC = 'F:/docs/plan.md';
+import {
+  PLAN_PATH,
+  buttonByText,
+  createLivePanel,
+  makeMonitor,
+  makePayload,
+  makePlan,
+  makeSnapshot,
+  renderPanel,
+  stubFetch,
+  textOf,
+} from './panel-harness.mjs';
 
-const ROW = {
-  doc: DOC,
-  name: 'plan.md',
-  rel: 'plan.md',
-  docId: 'abc',
-  ok: true,
-  state: 'blocked',
-  format: 2,
-  needsCopy: false,
-  round: 3,
-  done: 1,
-  total: 4,
-  remaining: 3,
-  reason: 'human-stop',
-  reasonText: '人叫停',
-  next: '点「恢复」接着跑。',
-  session: 'session-1',
-  updated: '2026-11-24T08:00:00.000Z',
-  foreign: false,
-  gateConfigured: false,
-  canFormat: true,
-  canCopy: true,
-  formatBlockedReason: '',
-  config: {
-    open: '开场 {{doc}}',
-    close: '收尾 {{doc}}',
-    granularity: '一次一项',
-    gate: '',
-    maxRounds: 20,
-    preset: 'fast',
-    provider: 'prov-a',
-    model: 'model-1',
-    effort: 'high',
-    settingsSaved: true,
-    settingsFrom: 'plan',
-    templateId: '',
-    templateName: '',
-    workspace: '',
-  },
-};
+let plugin = null;
+async function loadClient() {
+  if (!plugin) {
+    await import('../lib/client.js');
+    plugin = globalThis.__ROUND_LOOP_CLIENT__;
+  }
+  return plugin;
+}
 
 const SETTINGS_VIEW = {
   ok: true,
@@ -61,7 +40,7 @@ const SETTINGS_VIEW = {
   ],
   defaultTemplateId: 't1',
   plan: {
-    doc: DOC,
+    doc: PLAN_PATH,
     session: { preset: 'fast', provider: 'prov-a', model: 'model-1', effort: 'high' },
     from: 'plan',
     template: null,
@@ -78,409 +57,297 @@ const SETTINGS_VIEW = {
     ],
     providerError: '',
   },
-  modelInfo: {
-    efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }],
-    defaultEffort: 'low',
-    error: '',
-  },
+  modelInfo: { efforts: [{ id: 'low', name: '低' }, { id: 'high', name: '高' }], defaultEffort: 'low', error: '' },
 };
 
-const defaults = {
-  selection: { root: '', doc: DOC },
-  workspaces: [{ id: 'ws', path: 'F:/docs', title: 'Docs' }],
-  list: { root: 'F:/docs', rootFrom: 'session', rows: [ROW], others: [] },
-  draft: { open: '开场 {{doc}}', close: '收尾 {{doc}}', granularity: '一次一项', gate: '', maxRounds: 20 },
-  sessionDraft: { preset: 'fast', provider: 'prov-a', model: 'model-1', effort: 'high' },
-  settingsView: SETTINGS_VIEW,
-  settingsError: '',
-  templateId: 't1',
-  templateName: '常用',
-  pathDraft: '',
-  pathCheck: null,
-  copy: null,
-  check: null,
-  busy: false,
-  error: '',
-  message: '',
-  revision: 0,
-};
-
-function fakeRequireWithState(values) {
-  let index = 0;
-  return (name) => {
-    if (name !== 'react') throw new Error('没有这个模块：' + name);
-    return {
-      createElement: (type, props, ...children) => {
-        // 函数组件在这里就地调用，等价于 React 渲染它；标签之类的包装组件才看得见。
-        if (typeof type === 'function') return type({ ...(props || {}), children });
-        return { type, props: props || {}, children };
-      },
-      useState: (initial) => {
-        const value = index < values.length ? values[index] : typeof initial === 'function' ? initial() : initial;
-        index += 1;
-        return [value, () => {}];
-      },
-      useEffect: () => {},
-      useCallback: (fn) => fn,
-    };
-  };
+function loadedPayload() {
+  return makePayload();
 }
 
-function stateValues(overrides = {}) {
-  const merged = { ...defaults, ...overrides };
-  return [
-    merged.selection,
-    merged.workspaces,
-    merged.list,
-    merged.draft,
-    merged.sessionDraft,
-    merged.settingsView,
-    merged.settingsError,
-    merged.templateId,
-    merged.templateName,
-    merged.pathDraft,
-    merged.pathCheck,
-    merged.copy,
-    merged.check,
-    merged.busy,
-    merged.error,
-    merged.message,
-    merged.revision,
-  ];
-}
-
-let plugin = null;
-async function loadPanel() {
-  if (!plugin) {
-    await import('../lib/client.js');
-    plugin = globalThis.__ROUND_LOOP_CLIENT__;
-  }
-  return plugin;
-}
-
-function textOf(node) {
-  if (node === null || node === undefined || node === false) return '';
-  if (typeof node === 'string' || typeof node === 'number') return String(node);
-  if (Array.isArray(node)) return node.map(textOf).join('');
-  return textOf(node.children);
-}
-
-function collect(node, predicate, out = []) {
-  if (node === null || node === undefined || node === false) return out;
-  if (Array.isArray(node)) {
-    for (const child of node) collect(child, predicate, out);
-    return out;
-  }
-  if (typeof node !== 'object') return out;
-  if (predicate(node)) out.push(node);
-  collect(node.children, predicate, out);
-  return out;
-}
-
-async function render(overrides = {}) {
-  const client = await loadPanel();
-  const factory = client.createPlugin(fakeRequireWithState(stateValues(overrides)));
-  const slots = {
-    inject(name, callback) {
-      callback();
-      return () => {};
-    },
-    register(options, component) {
-      slots.component = component;
-      return () => {};
-    },
-  };
-  factory.apply({
-    slots,
-    sidebarRightTabs: { register: () => () => {} },
-    effect(run) {
-      run();
+function emptyPayload() {
+  return makePayload({
+    plan: {
+      state: 'empty',
+      path: PLAN_PATH,
+      dir: 'F:/docs/round-loop',
+      archive: 'F:/docs/round-loop/archive',
+      exists: false,
+      readable: false,
+      reason: 'missing',
+      message: '没有计划：' + PLAN_PATH + ' 还不存在。',
+      backup: '',
+      source: '',
+      formattedAt: '',
+      snapshot: null,
+      config: null,
     },
   });
-  const tree = slots.component({ sessionId: 'session-1', actions: {} });
-  return { tree, text: textOf(tree), buttons: collect(tree, (node) => node.type === 'button') };
 }
 
-function stubFetch(payloadFor) {
-  const calls = [];
-  const previous = globalThis.fetch;
-  globalThis.fetch = async (url, options) => {
-    const body = options && options.body ? JSON.parse(String(options.body)) : null;
-    const call = { url: String(url), body };
-    calls.push(call);
-    const payload = typeof payloadFor === 'function' ? payloadFor(call) : payloadFor;
-    return { ok: true, status: 200, json: async () => payload };
-  };
-  return {
-    calls,
-    restore() {
-      if (previous === undefined) delete globalThis.fetch;
-      else globalThis.fetch = previous;
-    },
-  };
-}
+// ---------- 4.1 弹窗字段与单次保存 ----------
 
-function button(text, buttons, label) {
-  const found = buttons.find((entry) => textOf(entry.children).includes(label));
-  assert.ok(found, '找不到按钮：' + label + '（页面文本：' + text.slice(0, 300) + '）');
-  return found;
-}
-
-test('渲染：信息层级、常驻开场/收尾句、宿主目录联动、当前计划来源', async () => {
-  const { text } = await render();
-  for (const label of [
-    '工作区',
-    '文档路径',
-    '文档 1',
-    '新对话设置',
-    '任务指令',
-    '开场句',
-    '收尾句',
-    '次级设置',
-    '对话模式',
-    '运营商',
-    '模型',
-    '思考强度',
-    '保存为这份计划',
-    '套用到这份计划',
-    '保存为模板',
-    '开始',
-    '停',
-    '恢复',
-    '检验',
-    '格式化副本',
-  ]) {
-    assert.ok(text.includes(label), '面板上应当有「' + label + '」；实际文本：' + text.slice(0, 400));
+test('主屏没有设置表单；点「新对话设置」才出现四个下拉、两句话与一个保存按钮', async () => {
+  const client = await loadClient();
+  const main = renderPanel(client, { snapshot: loadedPayload(), settingsView: SETTINGS_VIEW });
+  for (const label of ['对话模式', '运营商', '思考强度', '开场句', '收尾句']) {
+    assert.equal(main.text.includes(label), false, '首屏不该常驻设置表单：' + label);
   }
-  assert.ok(text.indexOf('工作区') < text.indexOf('文档路径'));
-  assert.ok(text.indexOf('文档路径') < text.indexOf('文档 1'));
-  assert.ok(text.indexOf('文档 1') < text.indexOf('新对话设置'));
-  assert.ok(text.indexOf('新对话设置') < text.indexOf('任务指令'));
-  // 宿主目录：模式、运营商、模型与强度都渲染成选项。
-  assert.ok(text.includes('快速'));
-  assert.ok(text.includes('坏模式（不可用：缺依赖）'));
-  assert.ok(text.includes('运营商 A'));
-  assert.ok(text.includes('模型 1'));
-  assert.ok(text.includes('低'));
-  // 计划来源。
-  assert.ok(text.includes('这份计划保存的'));
-  assert.ok(text.includes('默认套（默认）'));
+  const open = buttonByText(main, '新对话设置');
+  assert.notEqual(open.props.disabled, true, '有计划时「新对话设置」可用');
+
+  const dialog = renderPanel(client, { snapshot: loadedPayload(), dialog: 'settings', settingsView: SETTINGS_VIEW });
+  for (const label of ['对话模式', '运营商', '模型', '思考强度', '开场句', '收尾句', '更多', '保存']) {
+    assert.ok(dialog.text.includes(label), '弹窗里应当有「' + label + '」；实际：' + dialog.text.slice(0, 400));
+  }
+  // 次级设置收进「更多」折叠。
+  for (const label of ['颗粒度', '终验命令', '轮数上限']) {
+    assert.ok(dialog.text.includes(label), '更多里要有：' + label);
+  }
+  // 名单来自宿主目录。
+  assert.ok(dialog.text.includes('快速'));
+  assert.ok(dialog.text.includes('坏模式（不可用：缺依赖）'));
+  assert.ok(dialog.text.includes('运营商 A'));
+  assert.ok(dialog.text.includes('模型 1'));
+  assert.ok(dialog.text.includes('低'));
+  // 四项预填的是这份计划真正会用的值。
+  const selects = dialog.nodes.filter((node) => node.type === 'select');
+  assert.equal(selects[0].props.value, 'fast');
+  assert.equal(selects[1].props.value, 'prov-a');
+  assert.equal(selects[2].props.value, 'model-1');
+  assert.equal(selects[3].props.value, 'high');
+  // 只有一个「保存」按钮，不再有「保存任务指令 / 保存次级设置」。
+  assert.equal(dialog.buttons.filter((entry) => textOf(entry.children).includes('保存')).length, 1);
+  assert.equal(dialog.text.includes('保存任务指令'), false);
+  assert.equal(dialog.text.includes('保存次级设置'), false);
 });
 
-test('开始：只提交任务指令，不顺手改写会话设置', async () => {
-  const { buttons } = await render();
-  const stub = stubFetch({ ok: true, text: '已挂上' });
+test('一次保存：任务指令与会话设置同一条 POST，落点是 plan.md', async () => {
+  const client = await loadClient();
+  const panel = createLivePanel(client, {
+    snapshot: loadedPayload(),
+    dialog: 'settings',
+    settingsView: SETTINGS_VIEW,
+    draftEdit: { open: '新的开场 {{doc}}' },
+  });
+  const stub = stubFetch({ ok: true, text: '会话设置已保存到 F:/home/.dsh/round-loop/settings.json；任务指令已保存到 F:/config/plan.json' });
   try {
-    await button('', buttons, '开始').props.onClick();
-    assert.equal(stub.calls.length, 1);
-    assert.equal(stub.calls[0].url, '/round-loop/api/action');
-    assert.equal(stub.calls[0].body.action, 'start');
-    assert.equal(stub.calls[0].body.doc, DOC);
-    assert.deepEqual(Object.keys(stub.calls[0].body.config).sort(), ['close', 'gate', 'granularity', 'maxRounds', 'open']);
-    assert.equal('preset' in stub.calls[0].body.config, false);
-    assert.equal('model' in stub.calls[0].body.config, false);
+    const after = await panel.click('保存');
+    const calls = stub.calls.filter((call) => String(call.url).endsWith('/action'));
+    assert.equal(calls.length, 1, '一个保存按钮只发一条请求');
+    assert.equal(calls[0].body.action, 'save');
+    assert.equal(calls[0].body.doc, PLAN_PATH);
+    assert.deepEqual(Object.keys(calls[0].body.config).sort(), ['close', 'gate', 'granularity', 'maxRounds', 'open']);
+    assert.equal(calls[0].body.config.open, '新的开场 {{doc}}');
+    assert.deepEqual(calls[0].body.session, { preset: 'fast', provider: 'prov-a', model: 'model-1', effort: 'high' });
+    assert.equal('root' in calls[0].body, false, '落点由 Host 解析');
+    // 保存成功后弹窗关掉，监控窗口留在原处。
+    assert.equal(after.text.includes('开场句'), false, '保存后弹窗关掉');
+    assert.ok(after.text.includes('第 2 轮'));
   } finally {
     stub.restore();
   }
 });
 
-test('保存为这份计划：POST 里带 session 四项；套用模板带 templateId', async () => {
-  const first = await render();
-  const stub = stubFetch({ ok: true, text: '已保存', config: ROW.config });
+test('没有计划：按钮禁用并说明原因，点了什么都不会发', async () => {
+  const client = await loadClient();
+  const rendered = renderPanel(client, { snapshot: emptyPayload() });
+  const settings = buttonByText(rendered, '新对话设置');
+  assert.equal(settings.props.disabled, true);
+  assert.match(rendered.text, /先选择文档/);
+  assert.match(String(settings.props.title), /先点「选择文档」/);
+
+  const panel = createLivePanel(client, { snapshot: emptyPayload() });
+  const stub = stubFetch({ ok: true });
   try {
-    await button(first.text, first.buttons, '保存为这份计划').props.onClick();
-    assert.equal(stub.calls[0].body.action, 'save');
-    assert.deepEqual(stub.calls[0].body.session, {
-      preset: 'fast',
-      provider: 'prov-a',
-      model: 'model-1',
-      effort: 'high',
-    });
+    await panel.click('新对话设置');
+    assert.equal(stub.calls.length, 0, '禁用的按钮不该发任何请求');
+    assert.equal(panel.view().text.includes('开场句'), false, '也打不开弹窗');
   } finally {
     stub.restore();
   }
-
-  const second = await render();
-  const stub2 = stubFetch({ ok: true, text: '已套用', config: ROW.config });
-  try {
-    await button(second.text, second.buttons, '套用到这份计划').props.onClick();
-    assert.equal(stub2.calls[0].body.action, 'save');
-    assert.equal(stub2.calls[0].body.templateId, 't1');
-    assert.equal('session' in stub2.calls[0].body, false);
-  } finally {
-    stub2.restore();
-  }
 });
 
-test('模板管理：保存当前设置为模板、设为默认、删除', async () => {
-  const saved = await render({ templateName: '常用' });
-  const stub = stubFetch({
-    ok: true,
-    template: { id: 'tpl-new', name: '常用' },
-    settings: { templates: [{ id: 'tpl-new', name: '常用', settings: {} }], defaultTemplateId: '' },
+// ---------- 4.3 未保存改动 ----------
+
+test('有未保存改动时关闭要先确认：改一句 → 关闭 → 放弃改动并关闭', async () => {
+  const client = await loadClient();
+  const panel = createLivePanel(client, {
+    snapshot: loadedPayload(),
+    dialog: 'settings',
+    settingsView: SETTINGS_VIEW,
+    draftEdit: { open: '改了一句还没保存' },
   });
+
+  const asked = await panel.click('关闭');
+  assert.ok(asked.text.includes('有未保存的改动'), '要先问一句；实际：' + asked.text.slice(0, 300));
+  assert.ok(asked.text.includes('放弃改动并关闭'));
+  assert.ok(asked.text.includes('继续编辑'));
+  assert.ok(asked.text.includes('开场句'), '问的时候弹窗还开着');
+
+  const closed = await panel.click('放弃改动并关闭');
+  assert.equal(closed.text.includes('开场句'), false, '确认之后才关');
+  assert.ok(closed.text.includes('新对话设置'));
+});
+
+test('没有改动时关闭不问，直接关', async () => {
+  const client = await loadClient();
+  const panel = createLivePanel(client, { snapshot: loadedPayload(), dialog: 'settings', settingsView: SETTINGS_VIEW });
+  const closed = await panel.click('关闭');
+  assert.equal(closed.text.includes('开场句'), false);
+  assert.equal(closed.text.includes('有未保存的改动'), false);
+});
+
+test('点遮罩也能关；未保存时同样先问', async () => {
+  const client = await loadClient();
+  const clean = createLivePanel(client, { snapshot: loadedPayload(), dialog: 'settings', settingsView: SETTINGS_VIEW });
+  const closed = await clean.clickOverlay();
+  assert.equal(closed.text.includes('开场句'), false, '点遮罩关掉弹窗');
+
+  const dirty = createLivePanel(client, {
+    snapshot: loadedPayload(),
+    dialog: 'settings',
+    settingsView: SETTINGS_VIEW,
+    sessionEdit: { preset: 'broken' },
+  });
+  const asked = await dirty.clickOverlay();
+  assert.ok(asked.text.includes('有未保存的改动'));
+});
+
+test('dirtyOf：只有真的和基线不一样才算未保存', async () => {
+  const client = await loadClient();
+  const config = { open: 'A', close: 'B', granularity: 'C', gate: 'D', maxRounds: 20 };
+  const session = { preset: 'fast', provider: 'prov-a', model: 'model-1', effort: 'high' };
+  assert.equal(client.dirtyOf({ draftEdit: null, sessionEdit: null, config, session }), false);
+  assert.equal(client.dirtyOf({ draftEdit: {}, sessionEdit: {}, config, session }), false);
+  assert.equal(client.dirtyOf({ draftEdit: { open: 'A' }, sessionEdit: null, config, session }), false, '写成同一个值不算改');
+  assert.equal(client.dirtyOf({ draftEdit: { open: 'A2' }, sessionEdit: null, config, session }), true);
+  assert.equal(client.dirtyOf({ draftEdit: null, sessionEdit: { model: 'model-2' }, config, session }), true);
+  assert.equal(client.dirtyOf({ draftEdit: { maxRounds: '7' }, sessionEdit: null, config, session }), true);
+});
+
+// ---------- 模板（保留原有能力，挂在「更多」里） ----------
+
+test('模板：存为模板 / 套用 / 设为默认 / 删除各自发对载荷', async () => {
+  const client = await loadClient();
+  const base = {
+    snapshot: loadedPayload(),
+    dialog: 'settings',
+    settingsView: SETTINGS_VIEW,
+    templateId: 't1',
+    templateName: '常用',
+  };
+
+  const stub = stubFetch({ ok: true, text: '好' });
   try {
-    await button(saved.text, saved.buttons, '保存为模板').props.onClick();
+    await createLivePanel(client, base).click('存为模板');
     assert.equal(stub.calls[0].body.action, 'save-template');
     assert.equal(stub.calls[0].body.name, '常用');
-    assert.deepEqual(stub.calls[0].body.session, {
-      preset: 'fast',
-      provider: 'prov-a',
-      model: 'model-1',
-      effort: 'high',
+    assert.deepEqual(stub.calls[0].body.session, { preset: 'fast', provider: 'prov-a', model: 'model-1', effort: 'high' });
+
+    stub.calls.length = 0;
+    await createLivePanel(client, base).click('套用');
+    assert.equal(stub.calls[0].body.action, 'save');
+    assert.equal(stub.calls[0].body.templateId, 't1');
+    assert.equal('session' in stub.calls[0].body, false);
+
+    stub.calls.length = 0;
+    await createLivePanel(client, base).click('设为默认');
+    assert.equal(stub.calls[0].body.action, 'set-default-template');
+    assert.equal(stub.calls[0].body.id, 't1');
+
+    stub.calls.length = 0;
+    await createLivePanel(client, base).click('删除');
+    assert.equal(stub.calls[0].body.action, 'delete-template');
+    assert.equal(stub.calls[0].body.id, 't1');
+  } finally {
+    stub.restore();
+  }
+});
+
+// ---------- 3.1–3.2 选择文档弹窗 ----------
+
+test('选择文档弹窗：路径框 + 浏览… + 检验；没有原生对话框时浏览禁用并说明', async () => {
+  const client = await loadClient();
+  const withDialog = renderPanel(client, { dialog: 'pick' });
+  for (const label of ['选择文档', '浏览…', '检验', '关闭']) {
+    assert.ok(withDialog.text.includes(label), '弹窗里应当有「' + label + '」');
+  }
+  const pathInput = withDialog.nodes.find((node) => node.props?.['data-rl-focus'] && node.type === 'input');
+  assert.ok(pathInput, '要有绝对路径输入框');
+  assert.equal(pathInput.props.value, '');
+
+  const noNative = renderPanel(client, { dialog: 'pick', snapshot: makePayload({ dialogAvailable: false }) });
+  const browse = noNative.buttons.find((entry) => textOf(entry.children).includes('浏览…'));
+  assert.equal(browse.props.disabled, true, '拿不到原生对话框就禁用「浏览…」');
+  assert.match(noNative.text, /在路径框里手填绝对路径/);
+});
+
+test('点遮罩关掉选择文档弹窗，计划状态不变', async () => {
+  const client = await loadClient();
+  const panel = createLivePanel(client, { dialog: 'pick', snapshot: loadedPayload() });
+  const closed = await panel.clickOverlay();
+  assert.equal(closed.text.includes('浏览…'), false, '弹窗关掉');
+  assert.ok(closed.text.includes('第 2 轮'), '监控窗口还在原处');
+});
+
+test('校验通过：格式符合 → 「加载这份文档」发 load-plan；校验不过只给格式化入口', async () => {
+  const client = await loadClient();
+  const doc = 'F:/docs/legacy.md';
+
+  const passed = renderPanel(client, {
+    dialog: 'pick',
+    pickPath: doc,
+    pickCheck: { phase: 'done', doc, passed: true, state: 'ready', problems: [], warnings: [], next: '要开跑就点「开始」。' },
+  });
+  assert.ok(passed.text.includes('格式符合，可以使用'));
+  assert.equal(passed.text.includes('加载这份文档'), true);
+  assert.equal(passed.buttons.some((entry) => textOf(entry.children).includes('格式化')), false, '通过就不再提格式化');
+
+  const stub = stubFetch({ ok: true, message: '已加载这份计划。' });
+  try {
+    const panel = createLivePanel(client, {
+      dialog: 'pick',
+      pickPath: doc,
+      pickCheck: { phase: 'done', doc, passed: true, state: 'ready', problems: [], warnings: [], next: '' },
     });
+    const after = await panel.click('加载这份文档');
+    const calls = stub.calls.filter((call) => String(call.url).endsWith('/action'));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.action, 'load-plan');
+    assert.equal(calls[0].body.doc, doc);
+    assert.equal(calls[0].body.sessionId, 'session-1', '工作区由 Host 按会话解析');
+    assert.equal(after.text.includes('浏览…'), false, '加载成功后弹窗关掉');
   } finally {
     stub.restore();
   }
 
-  const chosen = await render();
-  const stub2 = stubFetch({
-    ok: true,
-    settings: { templates: SETTINGS_VIEW.templates, defaultTemplateId: 't1' },
-  });
-  try {
-    await button(chosen.text, chosen.buttons, '设为默认').props.onClick();
-    assert.equal(stub2.calls[0].body.action, 'set-default-template');
-    assert.equal(stub2.calls[0].body.id, 't1');
-  } finally {
-    stub2.restore();
-  }
-
-  const removed = await render();
-  const stub3 = stubFetch({
-    ok: true,
-    removed: true,
-    settings: { templates: [], defaultTemplateId: '' },
-  });
-  try {
-    await button(removed.text, removed.buttons, '删除').props.onClick();
-    assert.equal(stub3.calls[0].body.action, 'delete-template');
-    assert.equal(stub3.calls[0].body.id, 't1');
-  } finally {
-    stub3.restore();
-  }
-});
-
-test('校验与副本：检验只读；格式化副本带上工作区、先 preview，确认时带预览指纹', async () => {
-  const checked = await render();
-  const stub = stubFetch({ ok: true, passed: true, text: '检验通过', problems: [], warnings: [] });
-  try {
-    await button(checked.text, checked.buttons, '检验').props.onClick();
-    assert.equal(stub.calls[0].body.action, 'check');
-    assert.equal(stub.calls[0].body.doc, DOC);
-  } finally {
-    stub.restore();
-  }
-
-  const copied = await render();
-  const stub2 = stubFetch({
-    ok: true,
-    dryRun: true,
-    target: 'F:/docs/round-loop/plan.md',
-    sourceHash: 'hash-1',
-    canUse: true,
-    check: { ok: true, exitCode: 0, problems: [], warnings: [] },
-    text: '预演',
-  });
-  try {
-    await button(copied.text, copied.buttons, '格式化副本').props.onClick();
-    assert.equal(stub2.calls[0].body.action, 'format-copy');
-    assert.equal(stub2.calls[0].body.dryRun, true);
-    assert.equal(stub2.calls[0].body.doc, DOC);
-    assert.equal(stub2.calls[0].body.root, 'F:/docs', '落点跟着面板解析出来的工作区走');
-  } finally {
-    stub2.restore();
-  }
-
-  // 预览卡：先显示落点、再等确认；确认时带源文件指纹与同一个工作区。
-  const preview = await render({
-    copy: {
-      phase: 'preview',
-      source: DOC,
-      items: [{ text: '一件事' }],
-      target: 'F:/docs/round-loop/plan.md',
-      sourceHash: 'hash-1',
-      canUse: true,
-      check: { ok: true, exitCode: 0, problems: [], warnings: [] },
-      text: '预演（没有写盘）',
-    },
-  });
-  assert.ok(preview.text.includes('目标：F:/docs/round-loop/plan.md'), '预览要写出落点');
-  assert.equal(preview.text.includes('同目录'), false, '落点不再是源文件同目录');
-  const stub3 = stubFetch({
-    ok: true,
-    written: true,
-    registered: true,
-    target: 'F:/docs/round-loop/plan.md',
-    check: { ok: true, exitCode: 0, problems: [], warnings: [] },
-    text: '已写入计划',
-  });
-  try {
-    await button(preview.text, preview.buttons, '确认生成副本').props.onClick();
-    assert.equal(stub3.calls[0].body.action, 'format-copy');
-    assert.equal(stub3.calls[0].body.root, 'F:/docs');
-    assert.equal(stub3.calls[0].body.expectSourceHash, 'hash-1');
-    assert.equal(stub3.calls[0].body.dryRun, undefined, '确认落盘不再带 dryRun');
-  } finally {
-    stub3.restore();
-  }
-});
-
-test('路径校验通过后才出现「使用此文档」，注册走 register', async () => {
-  const doc = 'F:/docs/new.md';
-  const { text, buttons } = await render({
-    selection: { root: '', doc: '' },
-    list: { root: 'F:/docs', rootFrom: 'session', rows: [], others: [] },
-    draft: null,
-    sessionDraft: null,
-    pathDraft: doc,
-    pathCheck: { phase: 'done', doc, passed: true, problems: [], warnings: [], next: '要开跑就点「开始」。' },
-  });
-  assert.ok(text.includes('格式符合，可以使用'));
-  assert.ok(text.includes('使用此文档'));
-
-  const stub = stubFetch({ ok: true, registered: true, text: '已使用' });
-  try {
-    await button(text, buttons, '使用此文档').props.onClick();
-    assert.equal(stub.calls[0].body.action, 'register');
-    assert.equal(stub.calls[0].body.doc, doc);
-  } finally {
-    stub.restore();
-  }
-});
-
-test('路径校验失败：逐条列问题，源文档不会被登记', async () => {
-  const doc = 'F:/docs/bad.md';
-  const { text, buttons } = await render({
-    selection: { root: '', doc: '' },
-    list: { root: 'F:/docs', rootFrom: 'session', rows: [], others: [] },
-    draft: null,
-    sessionDraft: null,
-    pathDraft: doc,
-    pathCheck: {
+  const failed = renderPanel(client, {
+    dialog: 'pick',
+    pickPath: doc,
+    pickCheck: {
       phase: 'done',
       doc,
       passed: false,
+      state: '',
       problems: [{ code: 'FORMAT_NOT_CURRENT', exitCode: 1, message: '只接受 format: 2' }],
       warnings: [],
-      next: '用「格式化副本」生成 v2。',
+      next: '用「格式化」生成一份 v2 副本。',
     },
   });
-  assert.ok(text.includes('格式不符合，需要格式化'));
-  assert.ok(text.includes('只接受 format: 2'));
-  assert.ok(text.includes('格式化副本'));
-  const registerButton = buttons.find((entry) => textOf(entry.children).includes('使用此文档'));
-  assert.equal(registerButton, undefined);
+  assert.ok(failed.text.includes('格式不符合，需要格式化'));
+  assert.ok(failed.text.includes('只接受 format: 2'));
+  assert.ok(failed.text.includes('下一步：用「格式化」生成一份 v2 副本。'));
+  assert.equal(failed.buttons.some((entry) => textOf(entry.children).includes('加载这份文档')), false, '没过校验不许加载');
+  assert.ok(failed.buttons.some((entry) => textOf(entry.children).includes('格式化')));
 });
-test('路径校验发现文档正在跑：格式化副本禁用并说明原因', async () => {
+
+test('正在跑的文档：格式化禁用并说明原因，按钮还渲染着', async () => {
+  const client = await loadClient();
   const doc = 'F:/docs/running.md';
-  const { text, buttons } = await render({
-    selection: { root: '', doc: '' },
-    list: { root: 'F:/docs', rootFrom: 'session', rows: [], others: [] },
-    draft: null,
-    sessionDraft: null,
-    pathDraft: doc,
-    pathCheck: {
+  const rendered = renderPanel(client, {
+    dialog: 'pick',
+    pickPath: doc,
+    pickCheck: {
       phase: 'done',
       doc,
       passed: false,
@@ -490,27 +357,123 @@ test('路径校验发现文档正在跑：格式化副本禁用并说明原因',
       next: '',
     },
   });
-  assert.ok(text.includes('这份文档正在跑（running）'));
-  const copyButton = buttons.find((entry) => textOf(entry.children).includes('格式化副本'));
-  assert.ok(copyButton, '按钮要渲染出来，只是禁用');
-  assert.equal(copyButton.props.disabled, true);
+  assert.ok(rendered.text.includes('这份文档正在跑（running）'));
+  const formatButton = rendered.buttons.find((entry) => textOf(entry.children).includes('格式化'));
+  assert.ok(formatButton, '按钮要渲染出来，只是禁用');
+  assert.equal(formatButton.props.disabled, true);
 });
-test('重新校验：重新发起只读 check，仍然不登记', async () => {
-  const doc = 'F:/docs/recheck.md';
-  const { text, buttons } = await render({
-    selection: { root: '', doc: '' },
-    list: { root: 'F:/docs', rootFrom: 'session', rows: [], others: [] },
-    draft: null,
-    sessionDraft: null,
-    pathDraft: doc,
-    pathCheck: { phase: 'done', doc, passed: true, state: 'ready', problems: [], warnings: [], next: '' },
+
+// ---------- 3.4 弹窗里的格式化流程 ----------
+
+test('格式化：需要清单 → 预览 → 确认生成 → 重新校验 → 可加载', async () => {
+  const client = await loadClient();
+  const source = 'F:/docs/legacy.md';
+  const panel = createLivePanel(client, {
+    dialog: 'pick',
+    pickPath: source,
+    pickCheck: { phase: 'done', doc: source, passed: false, state: '', problems: [], warnings: [], next: '' },
+    pickCopy: { phase: 'need-items', source, text: '需要一份清单', itemsText: '- [ ] 一件事' },
   });
-  const stub = stubFetch({ ok: true, passed: true, state: 'ready', text: '通过', problems: [], warnings: [] });
+
+  const stub = stubFetch((call) => {
+    const body = call.body || {};
+    if (body.action === 'format-copy' && body.dryRun) {
+      return {
+        ok: true,
+        dryRun: true,
+        target: 'F:/docs/round-loop/plan.md',
+        sourceHash: 'hash-1',
+        canUse: true,
+        check: { ok: true, exitCode: 0, problems: [], warnings: [] },
+        text: '预演（没有写盘）：' + source,
+      };
+    }
+    if (body.action === 'format-copy') {
+      return {
+        ok: true,
+        written: true,
+        target: 'F:/docs/round-loop/plan.md',
+        canUse: true,
+        check: { ok: true, exitCode: 0, problems: [], warnings: [] },
+        text: '已写入计划：F:/docs/round-loop/plan.md',
+      };
+    }
+    return { ok: true, message: '已加载这份计划。' };
+  });
   try {
-    await button(text, buttons, '重新校验').props.onClick();
-    assert.equal(stub.calls[0].body.action, 'check');
-    assert.equal(stub.calls[0].body.doc, doc);
-    assert.equal(stub.calls.length, 1);
+    const preview = await panel.click('用这份清单预览');
+    const previewCall = stub.calls[0];
+    assert.equal(previewCall.body.action, 'format-copy');
+    assert.equal(previewCall.body.dryRun, true);
+    assert.equal(previewCall.body.root, 'F:/docs', '落点跟着 Host 解析出来的工作区');
+    assert.deepEqual(previewCall.body.items, [{ text: '一件事', checked: false }]);
+    assert.ok(preview.text.includes('目标：F:/docs/round-loop/plan.md'), '预览要写出落点');
+    assert.equal(preview.text.includes('同目录'), false);
+
+    const done = await panel.click('确认生成');
+    const writeCall = stub.calls[1];
+    assert.equal(writeCall.body.action, 'format-copy');
+    assert.equal(writeCall.body.dryRun, undefined, '确认落盘不再带 dryRun');
+    assert.equal(writeCall.body.expectSourceHash, 'hash-1', '确认时带预览指纹');
+    assert.ok(done.text.includes('副本校验通过'), '写完要重新校验');
+    assert.ok(done.text.includes('加载这份文档'), '校验通过后才给「加载这份文档」');
+  } finally {
+    stub.restore();
+  }
+});
+
+test('当前计划正在跑：换计划（格式化 / 加载）都禁用并说明原因；加载计划本身只是确认，不禁用', async () => {
+  const client = await loadClient();
+  const running = makePayload({
+    plan: makePlan({
+      snapshot: makeSnapshot({ state: 'running', round: 2, monitor: makeMonitor({ state: 'running', docStage: { code: 'running', text: '进行中' } }) }),
+    }),
+  });
+  const other = 'F:/docs/other.md';
+
+  const formatView = renderPanel(client, {
+    snapshot: running,
+    dialog: 'pick',
+    pickPath: other,
+    pickCheck: { phase: 'done', doc: other, passed: false, state: '', problems: [], warnings: [], next: '' },
+  });
+  assert.ok(formatView.text.includes('当前计划正在跑着（running）'), '要说清为什么禁用');
+  const formatButton = buttonByText(formatView, '格式化');
+  assert.equal(formatButton.props.disabled, true);
+  assert.match(String(formatButton.props.title), /先停再洗/);
+
+  const loadView = renderPanel(client, {
+    snapshot: running,
+    dialog: 'pick',
+    pickPath: other,
+    pickCheck: { phase: 'done', doc: other, passed: true, state: '', problems: [], warnings: [], next: '' },
+  });
+  assert.equal(buttonByText(loadView, '加载这份文档').props.disabled, true, '换一份进来会挪走正在跑的计划');
+
+  const selfView = renderPanel(client, {
+    snapshot: running,
+    dialog: 'pick',
+    pickPath: PLAN_PATH,
+    pickCheck: { phase: 'done', doc: PLAN_PATH, passed: true, state: '', problems: [], warnings: [], next: '' },
+  });
+  assert.notEqual(buttonByText(selfView, '加载这份文档').props.disabled, true, '计划自己就是计划位：只是确认，一个字节都不写');
+});
+
+test('设置还没读到：保存禁用并说明，免得把四项会话设置写空', async () => {
+  const client = await loadClient();
+  const rendered = renderPanel(client, { snapshot: loadedPayload(), dialog: 'settings' });
+  const save = buttonByText(rendered, '保存');
+  assert.equal(save.props.disabled, true);
+  assert.match(String(save.props.title), /正在读这份计划的设置/);
+  assert.ok(rendered.text.includes('正在读这份计划的设置'), '不能只把原因藏在 title 里');
+
+  // 就算被绕过点一下，也不发请求、还给出原因。
+  const panel = createLivePanel(client, { snapshot: loadedPayload(), dialog: 'settings' });
+  const stub = stubFetch({ ok: true });
+  try {
+    await panel.click('保存');
+    assert.equal(stub.calls.length, 0, '没读到设置就不许写盘');
+    assert.ok(panel.view().text.includes('现在保存会把四项会话设置写空'));
   } finally {
     stub.restore();
   }

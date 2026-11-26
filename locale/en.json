@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Round loop",
-    "description": "Advances one task document round by round. The state lives in the document; every couple of seconds the plugin reads it and decides whether to open a conversation, wait for silence, send the closing message, or stop. done is written only when the checklist is empty and the final gate exits 0. The plan lives in <workspace>/round-loop/plan.md; the previous one is archived to round-loop/archive/ before it is replaced, and old copies are never migrated."
+    "description": "Advances one task document round by round. The state lives in the document; every couple of seconds the plugin reads it and decides whether to open a conversation, wait for silence, send the closing message, or stop. done is written only when the checklist is empty and the final gate exits 0. The plan lives in <workspace>/round-loop/plan.md; the previous one is archived to round-loop/archive/ before it is replaced, and old copies are never migrated. The right panel watches exactly that one plan for the conversation's workspace: one pinned row with the workspace and a document picker, then only this plan's state, the current-round comparison, and a single primary button. Picking a document and editing the next-conversation settings each open a dialog."
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "dsh-round-loop",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "让一份任务文档一轮一轮被推进：文档自己说清在第几步，插件按状态开对话、等安静、收尾。",
   "type": "module",
   "license": "MIT",
@@ -52,7 +52,7 @@
     "network": [],
     "apiKeys": [],
     "permissions": [
-      "filesystem:read-write（只读写任务文档的状态块与清单行，以及 ~/.dsh/round-loop/ 下的配置）",
+      "filesystem:read-write（只读写任务文档的状态块与清单行、工作区里的 round-loop/ 计划目录，以及 ~/.dsh/round-loop/ 下的配置）",
       "process:spawn（只跑人在配置里填的终验命令）",
       "host:sessionController（在工作区里新建顶层对话）"
     ],
