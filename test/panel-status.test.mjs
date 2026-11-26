@@ -220,6 +220,23 @@ function monitorRows(tree) {
 
 const valueOf = (rows, label) => rows.find((row) => row.label === label)?.value;
 
+test('格式化副本预览：卡片给出落点 round-loop/plan.md，不再说「同目录」', async () => {
+  const { text } = await render({
+    copy: {
+      phase: 'preview',
+      source: DOC,
+      items: [],
+      target: 'F:/docs/round-loop/plan.md',
+      sourceHash: 'hash-1',
+      canUse: true,
+      check: { ok: true, exitCode: 0, problems: [], warnings: [] },
+      text: '预演（没有写盘）：F:/docs/plan-v1.md',
+    },
+  });
+  assert.ok(text.includes('目标：F:/docs/round-loop/plan.md'), '预览卡要写出落点');
+  assert.equal(text.includes('同目录'), false, '落点不再是源文件同目录');
+});
+
 test('运行中：详情卡同时给出文档阶段、会话阶段和对齐结果', async () => {
   const { tree, text } = await render();
   assert.ok(text.includes('当前轮对照'), '详情卡要有当前轮对照；实际：' + text.slice(0, 400));

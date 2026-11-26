@@ -52,7 +52,7 @@
     {
       "id": "N2",
       "kind": "change",
-      "change": "round-loop-session-monitor",
+      "change": "round-loop-plan-store",
       "x": null,
       "y": null,
       "deps": [
@@ -64,12 +64,34 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-25T11:26:22.677Z",
-      "status": "done",
-      "note": "归档了（archive/2026-11-25-round-loop-session-monitor），自动接着往下跑\n已提交 9474a8c",
-      "sessionId": "session-ed1f923b-5fbb-473f-9528-e284c39745bf",
+      "approved": "2026-11-26T03:44:58.270Z",
+      "status": "running",
+      "note": "",
+      "sessionId": "session-f26beac3-f794-43e5-ac53-911f4a6d3ed7",
       "reviveCount": 0,
-      "updatedAt": "2026-11-25T12:26:44.525Z"
+      "updatedAt": "2026-11-26T03:44:58.339Z"
+    },
+    {
+      "id": "N3",
+      "kind": "change",
+      "change": "round-loop-panel-single-plan",
+      "x": null,
+      "y": null,
+      "deps": [
+        "N2"
+      ],
+      "preset": "ptc",
+      "provider": "packy-deepseek",
+      "model": "deepseek-flash",
+      "effort": "max",
+      "prompt": "",
+      "commit": true,
+      "approved": "",
+      "status": "pending",
+      "note": "",
+      "sessionId": "",
+      "reviveCount": 0,
+      "updatedAt": ""
     }
   ]
 }

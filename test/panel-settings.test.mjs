@@ -361,7 +361,7 @@ test('模板管理：保存当前设置为模板、设为默认、删除', async
   }
 });
 
-test('校验与副本：检验只读调用；格式化副本先 preview，不带预览指纹就不写', async () => {
+test('校验与副本：检验只读；格式化副本带上工作区、先 preview，确认时带预览指纹', async () => {
   const checked = await render();
   const stub = stubFetch({ ok: true, passed: true, text: '检验通过', problems: [], warnings: [] });
   try {
@@ -376,7 +376,7 @@ test('校验与副本：检验只读调用；格式化副本先 preview，不带
   const stub2 = stubFetch({
     ok: true,
     dryRun: true,
-    target: 'F:/docs/plan.round-loop.md',
+    target: 'F:/docs/round-loop/plan.md',
     sourceHash: 'hash-1',
     canUse: true,
     check: { ok: true, exitCode: 0, problems: [], warnings: [] },
@@ -387,8 +387,42 @@ test('校验与副本：检验只读调用；格式化副本先 preview，不带
     assert.equal(stub2.calls[0].body.action, 'format-copy');
     assert.equal(stub2.calls[0].body.dryRun, true);
     assert.equal(stub2.calls[0].body.doc, DOC);
+    assert.equal(stub2.calls[0].body.root, 'F:/docs', '落点跟着面板解析出来的工作区走');
   } finally {
     stub2.restore();
+  }
+
+  // 预览卡：先显示落点、再等确认；确认时带源文件指纹与同一个工作区。
+  const preview = await render({
+    copy: {
+      phase: 'preview',
+      source: DOC,
+      items: [{ text: '一件事' }],
+      target: 'F:/docs/round-loop/plan.md',
+      sourceHash: 'hash-1',
+      canUse: true,
+      check: { ok: true, exitCode: 0, problems: [], warnings: [] },
+      text: '预演（没有写盘）',
+    },
+  });
+  assert.ok(preview.text.includes('目标：F:/docs/round-loop/plan.md'), '预览要写出落点');
+  assert.equal(preview.text.includes('同目录'), false, '落点不再是源文件同目录');
+  const stub3 = stubFetch({
+    ok: true,
+    written: true,
+    registered: true,
+    target: 'F:/docs/round-loop/plan.md',
+    check: { ok: true, exitCode: 0, problems: [], warnings: [] },
+    text: '已写入计划',
+  });
+  try {
+    await button(preview.text, preview.buttons, '确认生成副本').props.onClick();
+    assert.equal(stub3.calls[0].body.action, 'format-copy');
+    assert.equal(stub3.calls[0].body.root, 'F:/docs');
+    assert.equal(stub3.calls[0].body.expectSourceHash, 'hash-1');
+    assert.equal(stub3.calls[0].body.dryRun, undefined, '确认落盘不再带 dryRun');
+  } finally {
+    stub3.restore();
   }
 });
 

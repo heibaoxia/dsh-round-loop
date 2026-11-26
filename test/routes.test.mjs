@@ -10,6 +10,7 @@ import path from 'node:path';
 
 import { apply } from '../lib/index.js';
 import { groupConfigs, normalizePath } from '../lib/config-store.mjs';
+import { planPaths } from '../lib/plan-store.mjs';
 import {
   fakeHost,
   fakeReq,
@@ -570,11 +571,13 @@ test('/action format dryRun：字节与 mtime 都不变', async () => {
     context.close();
   }
 });
-test('/action format-copy：预览不写文件也不登记；确认只写同目录副本、源文件原样', async () => {
+test('/action format-copy：落在 round-loop/plan.md；预览不写，确认后覆盖前归档并自动登记', async () => {
   const context = await panelSetup();
   try {
-    const source = writeDoc(context.roots.a, 'legacy.md', readFixture('plain.md'));
-    const target = path.join(context.roots.a, 'legacy.round-loop.md');
+    const docs = path.join(context.roots.a, 'docs');
+    fs.mkdirSync(docs, { recursive: true });
+    const source = writeDoc(docs, 'legacy.md', readFixture('plain.md'));
+    const plan = planPaths(context.roots.a);
     const before = fs.readFileSync(source);
     const mtime = fs.statSync(source).mtimeMs;
     const items = [{ text: '一件事', checked: false }];
@@ -582,19 +585,22 @@ test('/action format-copy：预览不写文件也不登记；确认只写同目�
     const preview = await request(context.route, '/round-loop/api/action', {
       action: 'format-copy',
       doc: source,
+      root: context.roots.a,
       dryRun: true,
       items,
     });
     assert.equal(preview.done, true);
     assert.equal(preview.body.ok, true, preview.body.text);
     assert.equal(preview.body.dryRun, true);
-    assert.equal(preview.body.target, target);
-    assert.equal(fs.existsSync(target), false, '预览不写副本');
-    assert.equal(loadConfig(context.configDir, source).exists, false, '预览不登记文档');
+    assert.equal(preview.body.target, plan.plan, '落点是工作区的 round-loop/plan.md');
+    assert.match(preview.body.text, /round-loop[\\/]plan\.md/);
+    assert.equal(fs.existsSync(plan.plan), false, '预览不写计划');
+    assert.equal(loadConfig(context.configDir, plan.plan).exists, false, '预览不登记');
 
     const written = await request(context.route, '/round-loop/api/action', {
       action: 'format-copy',
       doc: source,
+      root: context.roots.a,
       items,
       expectSourceHash: preview.body.sourceHash,
     });
@@ -602,21 +608,53 @@ test('/action format-copy：预览不写文件也不登记；确认只写同目�
     assert.equal(written.body.ok, true, written.body.text);
     assert.equal(written.body.written, true);
     assert.equal(written.body.canUse, true);
-    assert.equal(fs.existsSync(target), true);
+    assert.equal(written.body.target, plan.plan);
+    assert.equal(written.body.archived, '', '第一份没有旧的要归档');
+    assert.equal(written.body.registered, true, '格式化成功后自动登记');
+    assert.equal(fs.existsSync(plan.plan), true);
     assert.equal(fs.readFileSync(source).equals(before), true, '源文件字节不变');
     assert.equal(fs.statSync(source).mtimeMs, mtime, '源文件 mtime 不变');
-    assert.equal(loadConfig(context.configDir, source).exists, false, '写副本本身不登记');
+    assert.equal(loadConfig(context.configDir, plan.plan).exists, true, '配置写在固定路径上');
+    assert.equal(fs.existsSync(path.join(docs, 'legacy.round-loop.md')), false, '不再生成同目录副本');
 
-    // 再预览一次：目标已存在就拒绝，不覆盖。
-    const conflict = await request(context.route, '/round-loop/api/action', {
-      action: 'format-copy',
-      doc: source,
-      dryRun: true,
-      items,
+    // 现有面板列表能看到它，并且能开始这一轮（设置沿用这份计划的配置）。
+    const listed = await request(context.route, `/round-loop/api/docs?${query({ root: context.roots.a })}`);
+    const row = listed.body.rows.find((entry) => entry.doc === plan.plan);
+    assert.ok(row, '列表里要有 round-loop/plan.md');
+    assert.equal(row.rel, 'round-loop/plan.md');
+    const started = await request(context.route, '/round-loop/api/action', {
+      action: 'start',
+      doc: plan.plan,
+      config: { open: '推进 {{doc}}', close: '收尾 {{doc}}' },
     });
-    assert.equal(conflict.body.ok, false);
-    assert.equal(conflict.body.reason, 'target-exists');
-    assert.match(conflict.body.text, /不会覆盖/);
+    assert.equal(started.body.ok, true, started.body.text);
+    assert.equal(started.body.snapshot.state, 'ready');
+
+    // 换一份源文档再洗：旧计划先归档（内容不变），新内容写进 plan.md，设置沿用。
+    const oldPlan = fs.readFileSync(plan.plan, 'utf8');
+    const second = writeDoc(docs, 'legacy2.md', '# 另一份计划\n\n- [ ] 换一份\n');
+    const beforeSecond = fs.readFileSync(second);
+    const secondPreview = await request(context.route, '/round-loop/api/action', {
+      action: 'format-copy',
+      doc: second,
+      root: context.roots.a,
+      dryRun: true,
+      items: [{ text: '换一份' }],
+    });
+    assert.equal(secondPreview.body.targetExists, true);
+    const replaced = await request(context.route, '/round-loop/api/action', {
+      action: 'format-copy',
+      doc: second,
+      root: context.roots.a,
+      items: [{ text: '换一份' }],
+      expectSourceHash: secondPreview.body.sourceHash,
+    });
+    assert.equal(replaced.body.ok, true, replaced.body.text);
+    assert.notEqual(replaced.body.archived, '');
+    assert.equal(fs.readFileSync(replaced.body.archived, 'utf8'), oldPlan, '旧计划原样进 archive/');
+    assert.match(fs.readFileSync(plan.plan, 'utf8'), /换一份/);
+    assert.equal(fs.readFileSync(second).equals(beforeSecond), true, '第二份源文件也不动');
+    assert.equal(loadConfig(context.configDir, plan.plan).config.open, '推进 {{doc}}', '换计划不清设置');
   } finally {
     context.close();
   }

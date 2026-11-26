@@ -26,6 +26,7 @@ import {
   settingsFileFor,
   writeConfig,
 } from '../lib/config-store.mjs';
+import { planPaths } from '../lib/plan-store.mjs';
 import { makeDoc, tempDir } from './runner-helpers.mjs';
 
 const SESSION = { preset: 'preset-a', provider: 'prov-a', model: 'model-a', effort: 'high' };
@@ -224,6 +225,43 @@ test('设置文件坏了：读不抛，回空模板并带 error', () => {
     assert.deepEqual(result.settings.templates, []);
     assert.equal(result.settings.defaultTemplateId, '');
     assert.match(result.error, /不是合法 JSON/);
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('计划设置按固定路径存取：换计划后模型仍在，旧键保留不删', () => {
+  const workspace = tempDir();
+  try {
+    const plan = planPaths(workspace.dir);
+    fs.mkdirSync(plan.dir, { recursive: true });
+    makeDoc(plan.dir, 'plan.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+
+    // 上一版按「源文档路径」存下来的那种键：留着，插件不删也不搬。
+    const source = makeDoc(workspace.dir, 'doc-a.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    const legacyFile = configFileFor(source, { dir: workspace.configDir });
+    fs.mkdirSync(path.dirname(legacyFile), { recursive: true });
+    fs.writeFileSync(legacyFile, JSON.stringify({ doc: source, model: 'old-model' }, null, 2), 'utf8');
+
+    const saved = savePlanSession(
+      plan.plan,
+      { values: { preset: 'fast', model: 'deepseek-v3' } },
+      { dir: workspace.configDir },
+    );
+    assert.equal(saved.ok, true);
+    assert.equal(saved.file, configFileFor(plan.plan, { dir: workspace.configDir }));
+    assert.equal(readConfig(plan.plan, { dir: workspace.configDir }).config.model, 'deepseek-v3');
+
+    // 「换计划」= plan.md 换成另一份源文件洗出来的内容：配置文件还是按固定路径那一个。
+    makeDoc(plan.dir, 'plan.md', { state: 'blocked', round: 0, reason: 'human-stop', items: ['- [ ] 二'] });
+    const after = readConfig(plan.plan, { dir: workspace.configDir });
+    assert.equal(after.exists, true);
+    assert.equal(after.config.model, 'deepseek-v3', '换计划沿用上一份的设置');
+    assert.equal(after.config.preset, 'fast');
+    assert.equal(after.file, saved.file, '键是 round-loop/plan.md 的固定路径，不跟着源文件变');
+
+    assert.equal(fs.existsSync(legacyFile), true, '旧键保留不删');
+    assert.equal(JSON.parse(fs.readFileSync(legacyFile, 'utf8')).model, 'old-model', '旧键内容也不动');
   } finally {
     workspace.cleanup();
   }

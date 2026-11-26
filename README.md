@@ -13,7 +13,8 @@
 两半：
 - **Host 半身**（`lib/index.js`）：ticker、`round_loop` 工具、面板路由；
 - **Web 半身**（`lib/client.js`）：右侧边栏的「轮次循环」页签——一个会话一块，盯它自己的工作区
-  （工作区跟随、只读校验后显式登记、格式化副本、轮次状态与主要操作、宿主目录驱动的新对话设置、任务指令）。
+  （工作区跟随、只读校验后显式登记、格式化副本写进 `round-loop/plan.md`、轮次状态与主要操作、
+  宿主目录驱动的新对话设置、任务指令）。
 
 另有一条不依赖 DSH 的命令行（`bin/round-loop.mjs`）：文档的格式化、判定、勾选、写状态都能离线跑，
 CI 也能调。下面先讲怎么装、怎么跑，再讲命令行与文档格式。
@@ -391,7 +392,8 @@ runner 在写 `running` 时把当时的值存进 `progressBaseline`（`12/15`）
 都作用在它上面）。不在任何已登记工作区里的文档收在「其它」组（只在有文档时显示）。
 
 工作区里没有文档时显示空状态，指向下面的「文档路径」输入框；不再有「添加」按钮：
-登记只发生在显式点击「使用此文档」之后。
+登记只发生在显式点击「使用此文档」之后。格式化副本写成功会自动登记它写出的计划
+（`<工作区>/round-loop/plan.md`），所以刚洗完的计划直接出现在列表里。
 
 ### 文档路径：先只读校验，再显式登记
 
@@ -403,16 +405,37 @@ runner 在写 `running` 时把当时的值存进 `progressBaseline`（`12/15`）
 
 校验与预览阶段都**不登记**文档；`check` 只读，文档字节与 mtime 都不动。
 
-### 格式化副本（不覆盖、不改源文件）
+### 格式化副本（写进 `round-loop/plan.md`，不改源文件）
 
-`format: 1` 的老文档、缺状态块或格式不对的文档，都可以生成一份当前格式的副本：
+`format: 1` 的老文档、缺状态块或格式不对的文档，都可以洗成一份当前格式的计划：
 
-1. 先预览：显示清单条数、清单来源、将插入几行、状态会写成什么、目标路径（同目录 `<原文件名>.round-loop.md`）、
-   以及副本的 `check` 结果；这一步一个字节都不写；
-2. 确认后原子写入新文件：目标已存在就拒绝，绝不覆盖、不自动改名；预览之后源文件被改过也拒绝；
-3. 写完以磁盘上的副本为准再校验一次；通过后才显示**使用此文档**，由人显式登记。
+1. 先预览：显示清单条数、清单来源、将插入几行、状态会写成什么、落点
+   `<工作区>/round-loop/plan.md`、覆盖前的归档位置，以及 `check` 结果；这一步一个字节都不写；
+2. 确认后**先把旧的 `plan.md` 改名进** `round-loop/archive/<时间戳>-plan.md`，改名成功才原子写新的；
+   备份失败就什么都不写，`plan.md` 一个字节都不动；预览之后源文件被改过也拒绝；
+3. 写完回读一遍、再跑一次 `check`；通过才登记进面板列表并记下来源（`plan.json`）。
+   校验不过就报「这份计划读不了」，并给出最近一份备份的路径。
 
-源文件全程只读：不修改、不移动、不删除。选中文档正在 `running` / `worked` / `closing` 时按钮禁用并说明原因。
+源文件全程只读：不修改、不移动、不删除。选中文档正在 `running` / `worked` / `closing` 时按钮禁用并说明原因；
+要替换的那份计划正在跑时也拒绝——替换等于把这一轮的计划挪进 `archive/`。
+
+### 计划目录 `round-loop/`
+
+一个工作区只有一个插件目录，里面只有一份计划：
+
+```
+<工作区>/round-loop/
+  plan.md              当前计划（插件只读它、只改它）
+  plan.json            source（从哪份文档洗出来）与 formattedAt（ISO 时间）
+  archive/             每次被替换掉的旧 plan.md，名字 <时间戳>-plan.md
+```
+
+- 目录在第一次写入时创建（含 `archive/`），不预建空目录；
+- `archive/` 只增不减，插件**不自动清**，攒多了由人自己删；
+- `round-loop/` 以外的位置不再产生插件产物：老的 `<计划名>.round-loop.md` 副本**不迁移、不删除、也不认**
+  ——重新选一次源文档、洗进新目录就行，源文档一个字节都不动；
+- 计划的运行设置（模式、模型、模板、开场句、收尾句……）按 `round-loop/plan.md` 这条固定路径存在
+  `~/.dsh/round-loop/`，换计划时**沿用**上一份的设置；要清掉得人显式重置。旧路径的配置键保留不删。
 
 ### 检验
 
@@ -581,7 +604,8 @@ npm test
   `/docs`、`/settings`）、工作区解析（面板选的已登记工作区 > 当前会话，不回退）、文档按最长前缀归组与「其它」组、
   `check` 只读（字节与 mtime 不变）、客户端只注册右栏页签、面板故障隔离、两个 Host 的 owner 冲突；
 - **本版新增**：`format: 1` 只作迁移输入（`check` 退出 1、runner 不开轮、源文件不变）、格式化副本的预览 /
-  并发变化检测 / 不覆盖写入 / 生成后复检（`test/format-copy.test.mjs`）、只读校验与显式登记分离、
+  并发变化检测 / 覆盖前归档 / 生成后复检与自动登记（`test/format-copy.test.mjs`）、
+  计划存储的固定路径 / 归档 / `plan.json` / 写后自检（`test/plan-store.test.mjs`）、只读校验与显式登记分离、
   命名模板与默认模板、设置来源与模板快照（`test/config-store.test.mjs`）、宿主目录与思考强度
   （`test/session-catalog.test.mjs`）、面板信息层级与功能载荷（`test/panel-settings.test.mjs`）；
 - **当前轮对照**：会话状态归一化与文档/会话对齐矩阵、ticker 的被动采样（有界读取、短期缓存、读失败只出 `unknown`）、
@@ -657,10 +681,11 @@ node bin/round-loop.mjs adopt $tmp --items $env:TEMP\items.txt --json
 bin/round-loop.mjs      CLI 壳：读文件、调 core、按退出码退出
 lib/index.js            Host 半身：ticker / round_loop 工具 / 面板路由 / 工作区解析 / 规则 skill 注册
 lib/client.js           Web 半身：右侧边栏页签（工作区 → 路径校验 → 文档 → 操作 → 新对话设置 → 任务指令）
-lib/runner.mjs          一拍一拍的状态机与会话生命周期（注入服务，测试喂假 Host）；文档列表、只读 check、格式化副本；
+lib/runner.mjs          一拍一拍的状态机与会话生命周期（注入服务，测试喂假 Host）；文档列表、只读 check、格式化副本（落 plan store）；
                         每拍采样一次会话被动状态，生成当前轮对照视图（只读，不参与判定）
 lib/format-rules.mjs    Agent 规则的唯一来源（完整规则 + 摘要 + skill 注册对象）
 lib/config-store.mjs    ~/.dsh/round-loop/ 下每份计划的 JSON、settings.json 里的模板与默认模板；设置来源与快照；路径归组
+lib/plan-store.mjs      一个工作区一个 round-loop/：plan.md 的读 / 覆盖前归档 / plan.json / 写后自检
 lib/gate.mjs            终验命令（shell 子进程、超时杀进程树、最后 20 行）
 lib/fsutil.mjs          读 + 原子写（同目录临时文件 + rename）+ 写锁
 docs/format-rules.md    完整规则的随包 Markdown（lib/format-rules.mjs 的逐字节镜像）
@@ -683,7 +708,7 @@ lib/core/               纯 Node，不认识 DSH、不认识文件系统
   tick.mjs              勾选 / 撤销
   state.mjs             带 CAS 的状态写入
   adopt.mjs             把任意 Markdown 转成任务文档格式
-  copy.mjs              格式化副本：同目录命名、源文件指纹、独占创建（不覆盖）
+  copy.mjs              格式化副本的输入：源文件只读快照（字节指纹用来比对「预览后被改过」）
   diff.mjs              dry-run 的行级 diff
   lines.mjs             行级工具（保留每个字节）
   stamp.mjs             时间戳
