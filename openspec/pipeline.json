@@ -87,11 +87,11 @@
       "prompt": "",
       "commit": true,
       "approved": "2026-11-26T03:57:21.217Z",
-      "status": "running",
-      "note": "",
+      "status": "done",
+      "note": "对话跑完了，已归档（archive/2026-11-26-round-loop-panel-single-plan）\n已提交 36d85e1",
       "sessionId": "session-6dc52096-3d26-478f-8df0-054a43d1d7c5",
       "reviveCount": 0,
-      "updatedAt": "2026-11-26T03:57:21.276Z"
+      "updatedAt": "2026-11-26T04:14:25.975Z"
     }
   ]
 }
