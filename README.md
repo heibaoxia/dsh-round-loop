@@ -67,7 +67,8 @@ plugin_manager list_plugins                 # 看 "轮次循环" 那一行，确
 4. **开**：`ready` 先以比较交换写 `running`（带 `owner` 与 `baseline`），写成功才建会话、发开场句；
    两个 Host 同时看到 `ready` 时只有一个能写进去，另一个只读。
 5. **等**：只认文档里的 `state`，不看模型说了什么。`worked` 之后要**又安静又没被改**：
-   `settleSeconds`（默认 60）内既没有新回合、文档 mtime 也没动，才发收尾句。
+   `settleSeconds`（默认 60）内既没有新回合、文档 mtime 也没动，才发收尾句。状态块里声明了 `wait` 时，
+   先等那条命令退出 0（见下面「外部等待」一节），再走静默窗。
 6. **收**：发收尾句之前先把 `worked` 写成 `closing`；写不进去就不发。收尾回合也安静之后重新读文档，
    **再判一次合法性**，再判这一轮有没有进展（`completedTotal` 或 `planTotal` 增加）。有进展就把已勾项移进
    `## 已归档`、追加一条事件、更新两个哈希与下一轮基线、推进状态——**一次原子写**；还有未勾项 → `ready` 并
@@ -324,12 +325,12 @@ runner 在写 `running` 时把当时的值存进 `progressBaseline`（`12/15`）
 
 ---
 
-## 五层停止条件
+## 停止条件
 
 停下来的每一条都写 `blocked` 并在 `## 轮次记录` 留一行；`blocked` 之后**不会自己起来**，恢复只能靠人
 （面板「恢复」或工具 `resume`），或者人手工把状态改回 `ready`。
 
-**文档合法性先于其余四条判定**：每一拍先拿当前解析结果跑一次 `check`（不额外读盘），退出码非 0
+**文档合法性先于其余各条判定**：每一拍先拿当前解析结果跑一次 `check`（不额外读盘），退出码非 0
 （缺状态块 / 缺小节 / `format` 不认识 / `state` 自造 / 证据不符）就写 `blocked(check-failed)`，
 不开对话、不发收尾句、不判 `done`。停住之后文档仍然不合法时**只记面板备注、不重写状态块**，
 所以 `updated` 与 `## 轮次记录` 不会被每 1.5 秒刷一次。
@@ -341,6 +342,8 @@ runner 在写 `running` 时把当时的值存进 `progressBaseline`（`12/15`）
 | 轮数上限 | 已收 `maxRounds`（默认 20）轮、清单还有未勾项 | ticker | `max-rounds`（到轮数上限） |
 | 连续 2 轮空转 | 收尾时两个累计量连续两轮都没有增加 | ticker | `idle-rounds`（连续 2 轮空转） |
 | 终验非 0 | 清单清空后终验命令退出码非 0 / 超时（默认 600 秒） | ticker | `gate-failed`（终验没过） |
+| 外部等待条件坏了 | `wait` 命令退出码既不是 0 也不是 1、命令起不来、或单次超时（默认 60 秒） | ticker | `wait-broken`（外部等待条件坏了） |
+| 等外部事件超时 | 这一轮等 `wait` 已经超过 `waitTimeoutMinutes`（默认 720 分钟） | ticker | `wait-timeout`（等外部事件超时） |
 
 两条豁免：`done` 只进不出，被人改坏只在面板提示、一个字节都不写；`running` 且 `owner` 不是本 Host
 （别的 Host 正在跑）时不判、也不写 `blocked`，只在自己的面板备注里说明。`running` 期间不判，
@@ -351,6 +354,35 @@ runner 在写 `running` 时把当时的值存进 `progressBaseline`（`12/15`）
 「假完成」（两个累计量都没增加，哪怕清单哈希变了）由收尾判定直接写 `blocked(false-done)`；条目被删或被替换
 写 `blocked(progress-regression)`。删项只能由人用 `--allow-remove` 显式放行。归档区被手工改过
 （`archiveHash` 对不上）时由 `check` 的证据层按第一条写成 `check-failed`——文档合法性先判，所以它不会绕过判定继续收尾。
+
+---
+
+## 外部等待：让一轮等你派出去的活
+
+有些活是「派出去」的：让别的会话写提案、把 change 排进流水线、点开跑，真正的执行要几十分钟到几小时。
+让 Agent 自己守着会撑爆上下文；而且它一停，插件按「安静 60 秒」就认为该收尾了。
+
+这时候由**执行方**在本轮状态块里多写一行：
+
+```text
+wait: node tools/wait-pipeline.mjs
+```
+
+- **谁写**：只有执行方（本轮会话）写；插件不生成、不补全、不改写。不写就是不等，行为与以前完全一样。
+- **什么时候生效**：只在状态是 `worked` 之后。`running` 期间插件不跑任何命令（那会和 Agent 抢工作区）。
+- **多久探一次**：每 `waitEverySeconds`（默认 30 秒）最多一次；同一拍的面板 / 状态查询复用结果，不重复起进程。
+  命令在**工作区根目录**下执行（计划在 `<工作区>/round-loop/plan.md`，相对路径按工作区根算），单次最多 60 秒，超时杀进程树。
+- **退出码三档**：`0` 已满足 → 走原有静默窗再发收尾句；`1` 还没满足 → 继续等，不改状态、不发收尾句；
+  其他、命令起不来、超时 → 条件坏了，写 `blocked(wait-broken)`，面板上带退出码与最后几行输出。
+- **等停不等成**：等多久都换不来「完成」。`worked` 的语义、`done` 的三票、清单两个累计量一个字没动；
+  等满足之后这一轮没有可追踪进展，照样判 `false-done`。
+- **等太久**：超过 `waitTimeoutMinutes`（默认 720，面板「更多」里能改）写 `blocked(wait-timeout)`。
+- **跳过等待**：等待块里有一个「跳过等待」：清掉这一轮的 `wait`、在 `## 轮次记录` 留一行，状态仍是 `worked`，
+  静默窗过后照常收尾。
+- **下一轮**：收尾事务（写 `ready` / `done`）会清掉 `wait`；要等什么，下一轮必须自己重新声明。
+
+面板在有 `wait` 时多画一块「等待外部条件」：命令原文、已等多久、上次退出码与时间、三态
+（还在等 / 已满足 / 条件坏了）；没有 `wait` 时不渲染。`check` 不管这个字段：它是一条命令，不是枚举。
 
 ---
 
@@ -615,7 +647,7 @@ npm test
   插入/复用/幂等/dry-run/BOM/CRLF，以及 `status` / `check` 的只读性（前后比对文件哈希与 mtime）；
 - **判定层（纯函数）**：`transition` 六态全路径、`decide` 六态、`closeRound` 四个分支、`settle` 三种静默情形；
 - **执行层（假 Host）**：ticker 不重入、开场句渲染与会话参数、`turn/end` 安静判定、三条失败路径、
-  五条停止条件（含文档不合法：缺清单 / 自造状态 / 不重复写 / `done` 不拉回 / 别处跑不改写）、
+  停止条件（含文档不合法：缺清单 / 自造状态 / 不重复写 / `done` 不拉回 / 别处跑不改写；外部等待坏了 / 等超时）、
   `round_loop` 七个动作与四条前置校验、`format` 的 dryRun / 状态白名单 / 缺清单规则摘要、
   规则 skill 在有 / 无 `skills` 服务两种宿主上的注册、面板路由（`/state`、`/action`、`/events`、`/workspaces`、
   `/docs`、`/settings`、`/plan`、`/plan/events`、`/dialog`）、工作区解析（跟着当前会话，不回退）、
@@ -632,6 +664,10 @@ npm test
   面板的两层结构、没有列表与选择记忆（旧键清一次）、每个状态只出现一个主按钮、监控窗口三态与当前轮对照
   （`test/panel-isolation.test.mjs`、`test/panel-status.test.mjs`）；
   两个弹窗的字段、单次保存、未保存改动先确认、校验→加载、格式化四步（`test/panel-settings.test.mjs`）；
+- **外部等待**：退出码三档（0 / 1 / 127 / 超时）、一拍只起一次进程、`running` 期间不跑、坏条件与超时都写 `blocked`
+  且下一拍不重复写（`test/wait-probe.test.mjs`）；跳过等待只清字段 + 留一行、正文其他字节不变、事后照常收尾
+  （`test/wait-skip.test.mjs`）；三档判定与超时出口（`test/decide.test.mjs`）；面板等待块三态与「跳过等待」
+  （`test/panel-status.test.mjs`）；收尾清 `wait`（`test/close-round.test.mjs`、`test/runner-auto-archive.test.mjs`）；
 - **当前轮对照**：会话状态归一化与文档/会话对齐矩阵、ticker 的被动采样（有界读取、短期缓存、读失败只出 `unknown`）、
   文档换绑会话后不沿用旧样本（`test/session-monitor.test.mjs`）、`/state` / `/docs` / SSE 返回同一份对照
   （`test/routes.test.mjs`）、监控窗口的对照卡（`test/panel-status.test.mjs`，含等待输入、等待下一轮、

@@ -3,7 +3,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { decide, DEFAULT_SETTINGS, DECIDE_KINDS } from '../lib/core/decide.mjs';
+import {
+  decide,
+  DEFAULT_SETTINGS,
+  DECIDE_KINDS,
+  classifyWait,
+  waitViewOf,
+} from '../lib/core/decide.mjs';
+import { reasonText, nextStepFor } from '../lib/core/reasons.mjs';
 
 function view(state, extra = {}) {
   return {
@@ -165,3 +172,146 @@ test('worked 且活跃清单为空：没有进展可判，安静够了就交给�
   const decision = decide(view('worked', { idleMs: 61_000, total: 0, done: 0, remaining: 0 }), NOW, DEFAULT_SETTINGS);
   assert.equal(decision.kind, 'closing');
 });
+
+// ---------- 外部等待（任务 1.1 / 1.2） ----------
+
+/** 一份「会满足 / 还在等 / 坏了 / 等太久」的等待视图。 */
+function waitView(extra = {}) {
+  return {
+    configured: true,
+    ok: false,
+    broken: false,
+    state: 'waiting',
+    command: 'node tools/wait-pipeline.mjs',
+    waitedMs: 0,
+    since: 0,
+    lastCode: 1,
+    lastAt: 0,
+    timedOut: false,
+    lastLines: [],
+    detail: '',
+    ...extra,
+  };
+}
+
+test('等外部条件没满足：不发收尾句（kind=wait），哪怕文档已经安静很久', () => {
+  const decision = decide(view('worked', { idleMs: 61_000, wait: waitView({ waitedMs: 120_000 }) }), NOW, DEFAULT_SETTINGS);
+  assert.equal(decision.kind, 'wait');
+  assert.match(decision.why, /等外部条件/);
+});
+
+test('等满足但清单没动：仍判假完成，不因为等了就放行', () => {
+  const decision = decide(
+    view('worked', {
+      idleMs: 61_000,
+      progressBaseline: '2/5',
+      completedTotal: 2,
+      planTotal: 5,
+      total: 3,
+      wait: waitView({ ok: true, state: 'satisfied', lastCode: 0 }),
+    }),
+    NOW,
+    DEFAULT_SETTINGS,
+  );
+  assert.equal(decision.kind, 'block');
+  assert.equal(decision.reason, 'false-done');
+});
+
+test('等满足且清单有进展：照旧走静默窗，安静够了才收尾', () => {
+  const satisfied = waitView({ ok: true, state: 'satisfied', lastCode: 0 });
+  const quiet = decide(view('worked', { idleMs: 61_000, wait: satisfied }), NOW, DEFAULT_SETTINGS);
+  assert.equal(quiet.kind, 'closing');
+  const moving = decide(view('worked', { idleMs: 10_000, wait: satisfied }), NOW, DEFAULT_SETTINGS);
+  assert.equal(moving.kind, 'wait');
+});
+
+test('等超过 waitTimeoutMinutes：block(wait-timeout)', () => {
+  const decision = decide(
+    view('worked', { idleMs: 61_000, wait: waitView({ waitedMs: 721 * 60_000 }) }),
+    NOW,
+    DEFAULT_SETTINGS,
+  );
+  assert.equal(decision.kind, 'block');
+  assert.equal(decision.reason, 'wait-timeout');
+  assert.match(decision.detail, /721 分钟/);
+  // 超时上限可配：等 2 分钟就不算超
+  const notYet = decide(view('worked', { wait: waitView({ waitedMs: 2 * 60_000 }) }), NOW, {
+    ...DEFAULT_SETTINGS,
+    waitTimeoutMinutes: 5,
+  });
+  assert.equal(notYet.kind, 'wait');
+});
+
+test('条件坏了：block(wait-broken)，详情带退出码与最后几行输出', () => {
+  const decision = decide(
+    view('worked', {
+      idleMs: 61_000,
+      wait: waitView({
+        broken: true,
+        state: 'broken',
+        lastCode: 127,
+        detail: '外部等待条件坏了：退出码 127；最后几行输出：boom',
+      }),
+    }),
+    NOW,
+    DEFAULT_SETTINGS,
+  );
+  assert.equal(decision.kind, 'block');
+  assert.equal(decision.reason, 'wait-broken');
+  assert.match(decision.detail, /127/);
+  assert.match(decision.detail, /boom/);
+});
+
+test('两条新停止条件的理由文案都不是空串', () => {
+  assert.notEqual(reasonText('wait-broken').trim(), '');
+  assert.notEqual(reasonText('wait-timeout').trim(), '');
+  assert.notEqual(reasonText('wait-broken'), 'wait-broken', '要有中文说法，不是把码回显');
+  assert.notEqual(nextStepFor('wait-broken'), nextStepFor('wait-timeout'));
+  assert.match(nextStepFor('wait-broken'), /跳过等待/);
+});
+
+test('退出码三档（纯函数）：0 满足、1 还在等、其他 / 起不来 / 超时都算坏', () => {
+  assert.equal(classifyWait({ configured: true, code: 0 }).state, 'satisfied');
+  assert.equal(classifyWait({ configured: true, code: 1 }).state, 'waiting');
+  for (const code of [2, 127, 9009, null, undefined]) {
+    const verdict = classifyWait({ configured: true, code });
+    assert.equal(verdict.state, 'broken', '退出码 ' + String(code) + ' 要算坏');
+    assert.equal(verdict.ok, false);
+    assert.equal(verdict.broken, true);
+  }
+  assert.equal(classifyWait({ configured: true, timedOut: true }).state, 'broken');
+  assert.equal(classifyWait({ configured: true, missing: true }).state, 'broken');
+  // 没有配置就等于不等
+  assert.equal(classifyWait({ configured: false }).state, 'satisfied');
+});
+
+test('等待视图（纯函数）：命令换了旧结论不算数，坏条件带退出码与最后几行', () => {
+  const record = {
+    command: 'node wait.mjs',
+    since: 1_000,
+    ok: false,
+    broken: true,
+    timedOut: false,
+    lastCode: 127,
+    lastAt: 5_000,
+    lastLines: ['boom', 'bang'],
+  };
+  const view2 = waitViewOf({ command: 'node wait.mjs', record, nowMs: 61_000 });
+  assert.equal(view2.configured, true);
+  assert.equal(view2.state, 'broken');
+  assert.equal(view2.ok, false);
+  assert.equal(view2.waitedMs, 60_000);
+  assert.equal(view2.lastCode, 127);
+  assert.match(view2.detail, /退出码 127/);
+  assert.match(view2.detail, /boom \/ bang/);
+
+  const other = waitViewOf({ command: 'node other.mjs', record, nowMs: 61_000 });
+  assert.equal(other.state, 'waiting', '换了一条命令：旧的坏结论不许冒充新结论');
+  assert.equal(other.lastCode, null);
+  assert.equal(other.waitedMs, 0);
+
+  const none = waitViewOf({ command: '', record, nowMs: 61_000 });
+  assert.equal(none.configured, false);
+  assert.equal(none.ok, true);
+});
+

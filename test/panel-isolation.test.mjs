@@ -394,6 +394,8 @@ test('设置载荷：任务指令与会话设置分开打包', async () => {
     granularity: '一次一项',
     gate: 'pnpm test',
     maxRounds: 7,
+    // 等待超时也走这一份载荷：没写就是默认 720 分钟。
+    waitTimeoutMinutes: 720,
   });
   assert.deepEqual(client.sessionOf(config), { preset: 'fast', provider: 'p', model: 'm', effort: 'high' });
   assert.deepEqual(client.sessionOf({}), { preset: '', provider: '', model: '', effort: '' });

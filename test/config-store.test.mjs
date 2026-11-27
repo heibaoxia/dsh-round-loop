@@ -91,6 +91,37 @@ test('默认模板：设默认、找不到就拒绝、删模板会清掉默认',
   }
 });
 
+
+test('外部等待的三个默认值：720 分钟 / 30 秒探一次 / 单次 60 秒，数字字段读回来还是数字', () => {
+  assert.equal(CONFIG_DEFAULTS.waitTimeoutMinutes, 720);
+  assert.equal(CONFIG_DEFAULTS.waitEverySeconds, 30);
+  assert.equal(CONFIG_DEFAULTS.waitCommandTimeoutMs, 60_000);
+
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md');
+    const saved = writeConfig(docPath, {}, { dir: workspace.configDir });
+    assert.equal(saved.config.waitTimeoutMinutes, 720, '缺省即启用');
+    assert.equal(saved.config.waitEverySeconds, 30);
+    assert.equal(saved.config.waitCommandTimeoutMs, 60_000);
+
+    const patched = writeConfig(
+      docPath,
+      { waitTimeoutMinutes: '5', waitEverySeconds: 10, waitCommandTimeoutMs: 2000 },
+      { dir: workspace.configDir },
+    );
+    assert.equal(patched.config.waitTimeoutMinutes, 5);
+    assert.equal(patched.config.waitEverySeconds, 10);
+    assert.equal(patched.config.waitCommandTimeoutMs, 2000);
+
+    const read = readConfig(docPath, { dir: workspace.configDir }).config;
+    assert.equal(read.waitTimeoutMinutes, 5, '存进文件的也是数字，不是字符串');
+    assert.equal(typeof read.waitEverySeconds, 'number');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
 test('旧配置迁移：非空会话字段算计划自己存过；全空算没存过', () => {
   const workspace = tempDir();
   try {

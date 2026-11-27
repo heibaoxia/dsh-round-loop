@@ -143,6 +143,46 @@ test('/action stop 与 resume：等价于工具动作', async () => {
   }
 });
 
+
+test('/action skip-wait：清掉这一轮的 wait；已经不在等时只回说明、不写盘', async () => {
+  const context = await setup();
+  try {
+    saveConfig(context.workspace.configDir, context.docPath, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+    });
+    stampState(context.docPath, (model) => {
+      model.state = 'worked';
+      model.session = 'session-1';
+      model.extras = { ...model.extras, wait: 'node tools/wait-pipeline.mjs' };
+    });
+
+    const skipped = await request(context.route, '/round-loop/api/action', {
+      action: 'skip-wait',
+      doc: context.docPath,
+    });
+    assert.equal(skipped.status, 200);
+    assert.equal(skipped.body.ok, true, skipped.body.text);
+    assert.match(skipped.body.text, /已跳过等待/);
+    assert.equal(skipped.body.snapshot.state, 'worked', '跳过不是停住');
+    assert.equal(skipped.body.snapshot.wait.configured, false);
+    assert.equal(skipped.body.snapshot.extras.wait, undefined, 'wait 字段必须被清掉');
+
+    // 没有 wait 了：只回说明，文件一个字节都不动。
+    const before = fs.readFileSync(context.docPath);
+    const again = await request(context.route, '/round-loop/api/action', {
+      action: 'skip-wait',
+      doc: context.docPath,
+    });
+    assert.equal(again.body.ok, false);
+    assert.match(again.body.text, /没有声明 wait/);
+    assert.equal(fs.readFileSync(context.docPath).equals(before), true);
+  } finally {
+    context.close();
+  }
+});
+
 test('/events：SSE 头正确，先推一帧，响应不提前结束', async () => {
   const context = await setup();
   try {

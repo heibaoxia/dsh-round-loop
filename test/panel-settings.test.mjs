@@ -136,7 +136,14 @@ test('一次保存：任务指令与会话设置同一条 POST，落点是 plan.
     assert.equal(calls.length, 1, '一个保存按钮只发一条请求');
     assert.equal(calls[0].body.action, 'save');
     assert.equal(calls[0].body.doc, PLAN_PATH);
-    assert.deepEqual(Object.keys(calls[0].body.config).sort(), ['close', 'gate', 'granularity', 'maxRounds', 'open']);
+    assert.deepEqual(Object.keys(calls[0].body.config).sort(), [
+      'close',
+      'gate',
+      'granularity',
+      'maxRounds',
+      'open',
+      'waitTimeoutMinutes',
+    ]);
     assert.equal(calls[0].body.config.open, '新的开场 {{doc}}');
     assert.deepEqual(calls[0].body.session, { preset: 'fast', provider: 'prov-a', model: 'model-1', effort: 'high' });
     assert.equal('root' in calls[0].body, false, '落点由 Host 解析');

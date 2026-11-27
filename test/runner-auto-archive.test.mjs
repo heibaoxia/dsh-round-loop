@@ -274,6 +274,39 @@ test('写不进文档：收尾事务原地不动，不留下「条目移走、�
     workspace.cleanup();
   }
 });
+
+test('收尾事务清掉 wait：等外部条件满足后才收尾，下一轮状态块里没有它', async () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', {
+      state: 'ready',
+      round: 0,
+      items: ['- [x] 一', '- [ ] 二'],
+    });
+    const { runner } = start(workspace, docPath);
+    await openRound(runner, docPath);
+
+    // 执行方写完 worked，并在状态块里声明一条「已经满足」的外部等待。
+    agentEdits(docPath, [['- [ ] 二', '- [x] 二']]);
+    stampState(docPath, (model) => {
+      model.extras = { ...model.extras, wait: `${NODE} -e "process.exit(0)"` };
+    });
+    assert.equal(readDoc(docPath).block.extras.wait.startsWith(NODE), true, 'wait 先真的写进了状态块');
+
+    // 条件满足了才发收尾句，下一拍收尾事务把 wait 一起清掉。
+    assert.equal((await runner.tickOne(docPath)).action, 'closing');
+    const result = await runner.tickOne(docPath);
+    assert.equal(result.action, 'done', JSON.stringify(result));
+
+    const doc = readDoc(docPath);
+    assert.equal(doc.block.state, 'done');
+    assert.equal(doc.block.extras.wait, undefined, '收尾事务 MUST 清掉 wait');
+    assert.equal(checkDocument(doc).exitCode, 0, JSON.stringify(checkDocument(doc).problems));
+  } finally {
+    workspace.cleanup();
+  }
+});
+
 test('Host 重启：新 runner 从文档里的 progressBaseline 接着判，不依赖内存计数', async () => {
   const workspace = tempDir();
   try {

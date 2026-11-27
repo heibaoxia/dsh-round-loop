@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 
 import { closeRound } from '../lib/core/close.mjs';
 import { parseDocument } from '../lib/core/doc.mjs';
+import { transition } from '../lib/core/transition.mjs';
 import { taskDoc } from './helpers.mjs';
 
 function doc(options = {}) {
@@ -110,3 +111,24 @@ test('活跃清单本来就是空的：清单清空条件成立，直接 done', 
   assert.equal(verdict.to, 'done');
   assert.equal(verdict.movedCount, 0);
 });
+
+test('收尾事务写 ready / done 时清掉 wait，别的 extras 不动', () => {
+  const model = {
+    ...parseDocument(taskDoc({ state: 'worked', round: 1 })).block,
+    extras: { wait: 'node tools/wait-pipeline.mjs', idle: 0 },
+  };
+  const ready = transition(model, { to: 'ready', actor: 'plugin' });
+  assert.equal(ready.ok, true);
+  assert.equal(ready.block.extras.wait, undefined, '下一轮从干净的状态块开始');
+  assert.equal(ready.block.extras.idle, 0, '别顺手清掉别的字段');
+
+  const done = transition(model, { to: 'done', actor: 'plugin' }, { remaining: 0 });
+  assert.equal(done.ok, true);
+  assert.equal(done.block.extras.wait, undefined);
+
+  // 停住时不清：面板还要说清这一轮在等什么。
+  const blocked = transition(model, { to: 'blocked', actor: 'plugin', reason: 'wait-broken' });
+  assert.equal(blocked.ok, true);
+  assert.equal(blocked.block.extras.wait, 'node tools/wait-pipeline.mjs');
+});
+

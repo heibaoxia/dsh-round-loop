@@ -7,7 +7,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { collect, makeMonitor, makePayload, makePlan, makeSnapshot, renderPanel, textOf } from './panel-harness.mjs';
+import {
+  actionCalls,
+  collect,
+  createLivePanel,
+  makeMonitor,
+  makePayload,
+  makePlan,
+  makeSnapshot,
+  renderPanel,
+  stubFetch,
+  textOf,
+} from './panel-harness.mjs';
 
 const PLAN_PATH = 'F:/docs/round-loop/plan.md';
 const BACKUP = 'F:/docs/round-loop/archive/2026-11-26T07-00-00-000Z-plan.md';
@@ -270,3 +281,101 @@ test('旧 Host 没有 monitor 字段：不画对照卡，也不抛', async () =>
   assert.ok(rendered.text.includes('第 2 轮'), '原有轮号还在');
   assert.equal(monitorRows(rendered.tree).length, 0);
 });
+
+// ---------- 等待块（任务 6.1 / 6.2） ----------
+
+/** runner.snapshot() 里的 wait 视图。 */
+function makeWait(overrides = {}) {
+  return {
+    configured: true,
+    ok: false,
+    broken: false,
+    state: 'waiting',
+    command: 'node tools/wait-pipeline.mjs',
+    waitedMs: 12 * 60_000,
+    since: 0,
+    lastCode: 1,
+    lastAt: Date.parse('2026-11-26T08:00:00Z'),
+    timedOut: false,
+    lastLines: [],
+    detail: '',
+    ...overrides,
+  };
+}
+
+test('等待块：命令原文、已等时长、上次退出码都在，「还在等」写在块里', async () => {
+  const rendered = await render({ snapshot: planWith({ state: 'worked', wait: makeWait() }) });
+  assert.ok(rendered.text.includes('等待外部条件'), '有 wait 就要有这一块');
+  assert.ok(rendered.text.includes('node tools/wait-pipeline.mjs'), '命令原文要照出来');
+  assert.ok(rendered.text.includes('已等 12 分钟'), '已等多久要写清');
+  assert.ok(rendered.text.includes('退出码 1'), '上次退出码');
+  assert.ok(rendered.text.includes('还在等'));
+  assert.equal(rendered.text.includes('条件坏了'), false);
+  // 主按钮还是「停」：等待块不改主按钮。
+  const main = mainButtons(rendered);
+  assert.equal(main.length, 1);
+  assert.equal(textOf(main[0].children).trim(), '停');
+});
+
+test('等待块三态：已满足 / 条件坏了（带最后几行输出）', async () => {
+  const satisfied = await render({
+    snapshot: planWith({ state: 'worked', wait: makeWait({ ok: true, state: 'satisfied', lastCode: 0 }) }),
+  });
+  assert.ok(satisfied.text.includes('已满足'));
+
+  const broken = await render({
+    snapshot: planWith({
+      state: 'blocked',
+      reason: 'wait-broken',
+      reasonText: '外部等待条件坏了',
+      wait: makeWait({ state: 'broken', broken: true, lastCode: 127, lastLines: ['boom: 没有这个工具'] }),
+    }),
+  });
+  assert.ok(broken.text.includes('条件坏了'));
+  assert.ok(broken.text.includes('退出码 127'));
+  assert.ok(broken.text.includes('boom: 没有这个工具'), '最后几行输出要照出来');
+});
+
+test('没有 wait 或不在这一轮：不渲染等待块', async () => {
+  const none = await render({ snapshot: planWith({ state: 'worked', wait: undefined }) });
+  assert.equal(none.text.includes('等待外部条件'), false);
+
+  // running：状态块里就算有 wait 也不执行，面板不画这一块。
+  const running = await render({ snapshot: planWith({ state: 'running', wait: makeWait() }) });
+  assert.equal(running.text.includes('等待外部条件'), false);
+
+  // blocked 但停住的原因不是等待：也不画（不然会显示成「还在等」，可其实什么都没在等）。
+  const blocked = await render({
+    snapshot: planWith({ state: 'blocked', reason: 'human-stop', reasonText: '人叫停', wait: makeWait() }),
+  });
+  assert.equal(blocked.text.includes('等待外部条件'), false);
+});
+
+test('点「跳过等待」发 skip-wait 并刷新；失败时显示服务端原文', async () => {
+  const client = await loadPanel();
+
+  const doneStub = stubFetch({ ok: true, text: '已跳过等待（node tools/wait-pipeline.mjs）：状态还是 worked，安静 60 秒后照常发收尾句。' });
+  try {
+    const panel = createLivePanel(client, { snapshot: planWith({ state: 'worked', wait: makeWait() }) });
+    const after = await panel.click('跳过等待');
+    const calls = actionCalls(doneStub.calls);
+    assert.equal(calls.length, 1, '点一次只发一条请求');
+    assert.equal(calls[0].body.action, 'skip-wait');
+    assert.equal(calls[0].body.doc, PLAN_PATH);
+    assert.ok(after.text.includes('已跳过等待'), '成功就把服务端那句话显示出来');
+  } finally {
+    doneStub.restore();
+  }
+
+  const failStub = stubFetch({ ok: false, text: '这一轮没有声明 wait，不用跳过；状态块一个字节都没动。' });
+  try {
+    const panel = createLivePanel(client, { snapshot: planWith({ state: 'worked', wait: makeWait() }) });
+    const after = await panel.click('跳过等待');
+    assert.equal(actionCalls(failStub.calls).length, 1);
+    assert.ok(after.text.includes('没有声明 wait'), '失败时把服务端原文照出来');
+    assert.ok(after.text.includes('一个字节都没动'));
+  } finally {
+    failStub.restore();
+  }
+});
+
