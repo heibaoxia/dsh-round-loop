@@ -50,9 +50,9 @@
       "updatedAt": ""
     },
     {
-      "id": "N2",
+      "id": "N4",
       "kind": "change",
-      "change": "round-loop-plan-store",
+      "change": "round-loop-format-autoload",
       "x": null,
       "y": null,
       "deps": [
@@ -64,34 +64,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-26T03:44:58.270Z",
-      "status": "done",
-      "note": "对话跑完了，已归档（archive/2026-11-26-round-loop-plan-store）\n已提交 5ad896e",
-      "sessionId": "session-f26beac3-f794-43e5-ac53-911f4a6d3ed7",
+      "approved": "2026-11-27T05:04:25.152Z",
+      "status": "running",
+      "note": "",
+      "sessionId": "session-544f1f20-feb5-4720-a6e7-d5cf917fe0ee",
       "reviveCount": 0,
-      "updatedAt": "2026-11-26T03:57:18.903Z"
-    },
-    {
-      "id": "N3",
-      "kind": "change",
-      "change": "round-loop-panel-single-plan",
-      "x": null,
-      "y": null,
-      "deps": [
-        "N2"
-      ],
-      "preset": "ptc",
-      "provider": "packy-deepseek",
-      "model": "deepseek-flash",
-      "effort": "max",
-      "prompt": "",
-      "commit": true,
-      "approved": "2026-11-26T03:57:21.217Z",
-      "status": "done",
-      "note": "对话跑完了，已归档（archive/2026-11-26-round-loop-panel-single-plan）\n已提交 36d85e1",
-      "sessionId": "session-6dc52096-3d26-478f-8df0-054a43d1d7c5",
-      "reviveCount": 0,
-      "updatedAt": "2026-11-26T04:14:25.975Z"
+      "updatedAt": "2026-11-27T05:04:25.224Z"
     }
   ]
 }

@@ -365,7 +365,7 @@ test('正在跑的文档：格式化禁用并说明原因，按钮还渲染着',
 
 // ---------- 3.4 弹窗里的格式化流程 ----------
 
-test('格式化：需要清单 → 预览 → 确认生成 → 重新校验 → 可加载', async () => {
+test('格式化：需要清单 → 预览 → 确认生成 → 复检通过即已加载（没有第二次「加载这份文档」）', async () => {
   const client = await loadClient();
   const source = 'F:/docs/legacy.md';
   const panel = createLivePanel(client, {
@@ -394,6 +394,7 @@ test('格式化：需要清单 → 预览 → 确认生成 → 重新校验 → 
         written: true,
         target: 'F:/docs/round-loop/plan.md',
         canUse: true,
+        archived: 'F:/docs/round-loop/archive/2026-11-27T06-00-00-000Z-plan.md',
         check: { ok: true, exitCode: 0, problems: [], warnings: [] },
         text: '已写入计划：F:/docs/round-loop/plan.md',
       };
@@ -415,8 +416,62 @@ test('格式化：需要清单 → 预览 → 确认生成 → 重新校验 → 
     assert.equal(writeCall.body.action, 'format-copy');
     assert.equal(writeCall.body.dryRun, undefined, '确认落盘不再带 dryRun');
     assert.equal(writeCall.body.expectSourceHash, 'hash-1', '确认时带预览指纹');
-    assert.ok(done.text.includes('副本校验通过'), '写完要重新校验');
-    assert.ok(done.text.includes('加载这份文档'), '校验通过后才给「加载这份文档」');
+    assert.equal(done.text.includes('浏览…'), false, '复检通过就直接关掉弹窗');
+    assert.ok(done.text.includes('已格式化并加载：F:/docs/round-loop/plan.md'), '状态区要说明这份副本已经加载');
+    assert.ok(done.text.includes('检查通过'));
+    assert.ok(done.text.includes('旧计划归档到 F:/docs/round-loop/archive/'), '归档路径也要写进状态区');
+    assert.equal(done.text.includes('加载这份文档'), false, '副本已经在计划位，不要再要第二次点击');
+    assert.equal(done.buttons.some((entry) => textOf(entry.children).includes('加载这份文档')), false);
+    assert.equal(stub.calls.filter((call) => call.body?.action === 'load-plan').length, 0, '不再发 load-plan');
+    assert.equal(stub.calls.length, 2, '预览 + 写入，就这两条');
+  } finally {
+    stub.restore();
+  }
+});
+
+test('格式化写入成功但复检没过：弹窗留着、逐条列问题、不给第二次加载', async () => {
+  const client = await loadClient();
+  const source = 'F:/docs/legacy.md';
+  const backup = 'F:/docs/round-loop/archive/2026-11-27T06-00-00-000Z-plan.md';
+  const panel = createLivePanel(client, {
+    dialog: 'pick',
+    pickPath: source,
+    pickCheck: { phase: 'done', doc: source, passed: false, state: '', problems: [], warnings: [], next: '' },
+    pickCopy: {
+      phase: 'preview',
+      source,
+      items: [],
+      target: 'F:/docs/round-loop/plan.md',
+      sourceHash: 'hash-1',
+      canUse: true,
+      check: { ok: true },
+    },
+  });
+
+  const stub = stubFetch(() => ({
+    ok: false,
+    written: true,
+    reason: 'unreadable',
+    target: 'F:/docs/round-loop/plan.md',
+    backup,
+    canUse: false,
+    check: {
+      ok: false,
+      exitCode: 1,
+      problems: [{ code: 'FORMAT_NOT_CURRENT', exitCode: 1, message: '只接受 format: 2' }],
+      warnings: [],
+    },
+    text: '这份计划读不了：F:/docs/round-loop/plan.md（退出码 1）：只接受 format: 2',
+  }));
+  try {
+    const after = await panel.click('确认生成');
+    assert.ok(after.text.includes('浏览…'), '复检没过要保留弹窗');
+    assert.ok(after.text.includes('副本校验没过，先按问题修。'));
+    assert.ok(after.text.includes('只接受 format: 2'), 'done 卡片要逐条列出 check 的问题');
+    assert.ok(after.text.includes('最近一份备份：' + backup), '要给出回滚用的备份');
+    assert.equal(after.text.includes('已格式化并加载'), false, '读不了的副本不算已加载');
+    assert.equal(after.text.includes('加载这份文档'), false, '这条路径不自动加载');
+    assert.equal(stub.calls.filter((call) => call.body?.action === 'load-plan').length, 0);
   } finally {
     stub.restore();
   }
@@ -457,6 +512,58 @@ test('当前计划正在跑：换计划（格式化 / 加载）都禁用并说�
     pickCheck: { phase: 'done', doc: PLAN_PATH, passed: true, state: '', problems: [], warnings: [], next: '' },
   });
   assert.notEqual(buttonByText(selfView, '加载这份文档').props.disabled, true, '计划自己就是计划位：只是确认，一个字节都不写');
+});
+
+test('没有解析出工作区：格式化与加载都禁用并说明原因，绕过点也不发请求', async () => {
+  const client = await loadClient();
+  const noRoot = makePayload({ root: '', workspaceName: '' });
+  const doc = 'F:/docs/legacy.md';
+  const checkDone = (passed) => ({ phase: 'done', doc, passed, state: '', problems: [], warnings: [], next: '' });
+
+  const formatView = renderPanel(client, { snapshot: noRoot, dialog: 'pick', pickPath: doc, pickCheck: checkDone(false) });
+  assert.match(formatView.text, /还没有解析出工作区：先在左边打开一个对话/);
+  const formatButton = buttonByText(formatView, '格式化');
+  assert.equal(formatButton.props.disabled, true, '没有工作区就不许格式化');
+  assert.match(String(formatButton.props.title), /还没有解析出工作区/);
+
+  const loadView = renderPanel(client, { snapshot: noRoot, dialog: 'pick', pickPath: doc, pickCheck: checkDone(true) });
+  const loadButton = buttonByText(loadView, '加载这份文档');
+  assert.equal(loadButton.props.disabled, true, '没有工作区就不许加载');
+  assert.match(String(loadButton.props.title), /还没有解析出工作区/);
+
+  const stub = stubFetch({ ok: true });
+  try {
+    const formatPanel = createLivePanel(client, {
+      snapshot: noRoot,
+      dialog: 'pick',
+      pickPath: doc,
+      pickCheck: checkDone(false),
+    });
+    const formatAfter = await formatPanel.click('格式化');
+    assert.equal(stub.calls.length, 0, '没有工作区就不发 format-copy（不许按源文档目录猜落点）');
+    assert.match(formatAfter.text, /还没有解析出工作区：先在左边打开一个对话/);
+
+    const confirmPanel = createLivePanel(client, {
+      snapshot: noRoot,
+      dialog: 'pick',
+      pickPath: doc,
+      pickCheck: checkDone(false),
+      pickCopy: {
+        phase: 'preview',
+        source: doc,
+        items: [],
+        target: PLAN_PATH,
+        sourceHash: 'hash-1',
+        canUse: true,
+        check: { ok: true },
+      },
+    });
+    const confirmAfter = await confirmPanel.click('确认生成');
+    assert.equal(stub.calls.length, 0, '确认这一步也一样：没有根就不写盘');
+    assert.match(confirmAfter.text, /还没有解析出工作区/);
+  } finally {
+    stub.restore();
+  }
 });
 
 test('设置还没读到：保存禁用并说明，免得把四项会话设置写空', async () => {
