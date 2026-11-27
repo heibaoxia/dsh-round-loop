@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { apply } from '../lib/index.js';
-import { fakeHost, inspect, makeDoc, saveConfig, stampState, tempDir, writeDoc } from './runner-helpers.mjs';
+import { fakeHost, inspect, loadConfig, makeDoc, saveConfig, stampState, stateBlock, tempDir, writeDoc } from './runner-helpers.mjs';
 import { fileFootprint, readFile } from './helpers.mjs';
 
 async function withTool(run) {
@@ -193,3 +193,121 @@ test('format：running 时拒绝，文档与轮次都不动', async () => {
     assert.deepEqual(fileFootprint(docPath), before);
   });
 });
+
+// ---------- check（本次 change 新增） ----------
+
+test('check：逐条返回问题与下一步，调用后字节与 mtime 都不动', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = writeDoc(
+      workspace.dir,
+      'bad.md',
+      [stateBlock({ state: 'ready', round: 1 }), '', '## 目标', '', '- 只有目标，没有清单。', ''].join('\n'),
+    );
+    const before = fileFootprint(docPath);
+    const result = await tool.execute({ action: 'check', doc: docPath });
+    assert.match(result.text, /检验 /);
+    assert.match(result.text, /没过（退出码 1）/);
+    assert.match(result.text, /缺少小节 ## 清单/);
+    assert.match(result.text, /下一步：/);
+    assert.deepEqual(fileFootprint(docPath), before, 'check 不许写盘、不许动 mtime');
+  });
+});
+
+test('check：疑似清单行列出来，通过时退出码 0', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', {
+      state: 'blocked',
+      round: 0,
+      items: ['- [ ] 一', '- [?] 待定'],
+    });
+    const before = fileFootprint(docPath);
+    const result = await tool.execute({ action: 'check', doc: docPath });
+    assert.match(result.text, /通过（退出码 0）/);
+    assert.match(result.text, /疑似清单：/);
+    assert.match(result.text, /活跃清单 0\/1/);
+    assert.deepEqual(fileFootprint(docPath), before);
+  });
+});
+
+// ---------- status 回显配置（本次 change 新增） ----------
+
+test('status：回显两句模板与配置原文', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 2, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, {
+      open: '推进 {{doc}} 第 {{round}} 轮',
+      close: '把结果写回 {{doc}}',
+      granularity: '一次一项',
+      maxRounds: 5,
+      waitTimeoutMinutes: 90,
+      preset: 'preset-a',
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      effort: 'high',
+    });
+    const result = await tool.execute({ action: 'status', doc: docPath });
+    assert.match(result.text, /开场句：推进 \{\{doc\}\} 第 \{\{round\}\} 轮/);
+    assert.match(result.text, /收尾句：把结果写回 \{\{doc\}\}/);
+    assert.match(result.text, /颗粒度：一次一项/);
+    assert.match(result.text, /轮数上限：5 轮/);
+    assert.match(result.text, /等待超时：90 分钟/);
+    assert.match(result.text, /对话模式 preset-a/);
+    assert.match(result.text, /运营商 deepseek/);
+    assert.match(result.text, /模型 deepseek-chat/);
+    assert.match(result.text, /思考强度 high/);
+  });
+});
+
+test('status：终验命令只回「配了没有」，不回显命令原文', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      gate: 'run-gate --token abc123 --webhook https://example.test/hook',
+    });
+    const result = await tool.execute({ action: 'status', doc: docPath });
+    assert.match(result.text, /终验命令：已配置/);
+    assert.doesNotMatch(result.text, /run-gate|abc123|example\.test/);
+  });
+});
+
+test('status：没有配置时明说「还没配 / 跟随默认」，不编造', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    const result = await tool.execute({ action: 'status', doc: docPath });
+    assert.match(result.text, /还没有配置文件/);
+    assert.match(result.text, /开场句：还没配/);
+    assert.match(result.text, /收尾句：还没配/);
+    assert.match(result.text, /对话模式 还没配/);
+    assert.match(result.text, /终验命令：没配置/);
+  });
+});
+
+// ---------- gate 仍只能人配（本次 change 新增） ----------
+
+test('传 gate：save / check / start 都忽略并说明，人配的终验命令原样保留', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, {
+      open: '推进 {{doc}}',
+      close: '收尾 {{doc}}',
+      gate: 'node --version',
+    });
+
+    const saved = await tool.execute({ action: 'save', doc: docPath, maxRounds: 6, gate: 'exit 0' });
+    assert.match(saved.text, /已保存/);
+    assert.match(saved.text, /终验命令（gate）只能由人在面板里配置/);
+    assert.equal(loadConfig(workspace.configDir, docPath).config.gate, 'node --version');
+
+    const checked = await tool.execute({ action: 'check', doc: docPath, gate: 'exit 0' });
+    assert.match(checked.text, /终验命令（gate）只能由人在面板里配置/);
+    assert.equal(loadConfig(workspace.configDir, docPath).config.gate, 'node --version');
+
+    const started = await tool.execute({ action: 'start', doc: docPath, gate: 'exit 0' });
+    assert.match(started.text, /已挂上/);
+    assert.match(started.text, /终验命令（gate）只能由人在面板里配置/);
+    assert.equal(loadConfig(workspace.configDir, docPath).config.gate, 'node --version');
+  });
+});
+

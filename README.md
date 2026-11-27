@@ -579,19 +579,79 @@ wait: node tools/wait-pipeline.mjs
 
 ## 工具 `round_loop`
 
-对话里的 Agent 用这一个工具挂上、查看、叫停、恢复、说话、洗文档：
+对话里的 Agent 用这一个工具把一份计划写成能跑的 Loop、挂上、查看、叫停、恢复、说话、洗文档：
 
 | action | 做什么 | 拒绝条件 |
 |---|---|---|
-| `start` | 校验后把文档挂上：写配置、`blocked → ready`，之后每轮由 ticker 自动接 | 文档不存在 / 没有状态块 / `check` 不过 / 缺开场句或收尾句模板 / 已经在跑（返回当前轮号，不再建会话）。终验命令只能由人在面板配置里写：`start` 的 `gate` 参数会被忽略，不执行 Agent 提供的命令 |
+| `start` | = `save` + 上膛：先校验、后写配置，再把 `blocked → ready`，之后每轮由 ticker 自动接 | 文档不存在 / 没有状态块 / `check` 不过 / 缺开场句或收尾句模板 / 已经在跑（返回当前轮号，不再建会话）。终验命令只能由人在面板配置里写：`start` 的 `gate` 参数会被忽略，不执行 Agent 提供的命令 |
 | `status` | 第几轮、状态、清单、卡住原因、下一步 | 只读 |
 | `stop` | 写 `blocked`（人叫停），不删会话、不清轮次记录；`cancel: true` 顺带取消那一轮 | 已经 `blocked` / `done` |
 | `resume` | 只从 `blocked` 回到 `ready`，清掉原因与空转计数 | 不是 `blocked` |
 | `tell` | 给文档里记着的那个会话送一句话 | `session` 为空 / 会话已关 |
 | `peek` | 只读：当前轮、清单、最近的轮次记录、面板备注 | 只读，不发消息 |
 | `format` | 用 Agent 给的清单把文档洗成任务文档格式（与 CLI `adopt --items` 同一条 core 路径）；返回收到的条数与已勾数、插入摘要、`check` 结果、`suspect` 条数 | 文档状态是 `running` / `worked` / `closing`（格式化会把状态写成 `blocked`，等于停掉当前轮）；缺清单时返回规则要点、不写盘 |
+| `load` | 先 `check`，通过后把文档复制进 `<工作区>/round-loop/plan.md`；旧计划先挪进 `archive/`；返回最终路径与备份路径，源文件不动 | `check` 不过（逐条返回问题，计划位一个字节都不动）/ 计划位正在跑（换计划等于停掉当前轮） |
+| `save` | 只写配置：开场句、收尾句、颗粒度、轮数上限、等待超时、四项会话设置；不改文档状态、不改文档字节 | 没有状态块 / `format` 不是 2 / `check` 不过 / 缺一句模板 / 正在跑（`running` / `worked` / `closing`） |
+| `check` | 只读自检：退出码、逐条问题、警告、疑似清单行、下一步；不动字节、不动 mtime | 只读 |
+
+三个动作都不接受 `gate`：传了会被忽略并说明一句，终验命令仍然只能由人在面板里配；`status` 也只回「配了没有」，不回显命令原文。
 
 `start` 成功后不用再点第二次：第一轮收尾回到 `ready`，ticker 自己开下一轮。
+
+### 让 Agent 帮你写一份 Loop
+
+一份普通 Markdown 变成能一轮一轮跑的计划，一个普通对话就能做完；人只在最后点「开始」：
+
+| 步骤 | 调什么 | 看什么 |
+|---|---|---|
+| 1 | `check` | 退出码、逐条问题、警告、疑似清单行、下一步。只读：不动字节，也不动 mtime |
+| 2 | `load` | 文档复制进 `<工作区>/round-loop/plan.md`，返回最终路径；旧计划先挪进 `<工作区>/round-loop/archive/`，返回备份路径。源文件一个字节都不动 |
+| 3 | `format` | 用 Agent 拆好的清单把计划洗成任务文档格式（规则见 `round-loop-format`） |
+| 4 | `save` | 写开场句、收尾句、颗粒度、轮数上限、等待超时、四项会话设置；文档状态不变，也不会开任何会话 |
+| 5 | 人点「开始」 | 面板里确认计划、清单、两句模板，点开始才开第一轮（Agent 也可以调 `start`：它等于 `save` + 上膛） |
+
+`load` 的工作区必须显式给出来，或者能按既有规则推出来：
+
+- 传 `workspace`（绝对路径）就用它；
+- 不传就退回「文档所在工作区的根」（文档已经在 `<根>/round-loop/plan.md` 里时就回 `<根>`）；
+- 返回文本里总是带最终路径，模型能自己核；不提供「找最近的 openspec 目录」这类猜测。
+
+如果这份文档还是一份普通 Markdown（没有状态块），先调 `format` 把它洗成任务文档格式，再 `check` 一次：
+`load` 只接收能通过 `check` 的文档，不会把还没成形的笔记塞进计划位。
+
+```js
+round_loop({ action: 'load', doc: 'D:\\work\\plan.md', workspace: 'D:\\work' })
+// 已加载：D:\work\round-loop\plan.md
+// 来源：D:\work\plan.md（源文件没动）。
+
+round_loop({ action: 'save', doc: 'D:\\work\\round-loop\\plan.md', open: '...', close: '...' })
+// 已保存：配置写进 ...；文档状态还是 blocked，一个字节都没动。
+```
+
+**终验命令（gate）仍然只能由人在面板里配。** `load` / `save` / `check` 不接受 `gate`；传了会被忽略，
+返回文本里说明一句。`status` 只回「终验命令已配置 / 没配置」，不回显命令原文（命令里可能有钥匙）。
+
+`save` 与 `start` 被拒绝时配置文件一个字节都不动：文档不合法、缺一句模板、或者这份文档正在跑
+（`running` / `worked` / `closing`，先 stop 再改）。
+
+```js
+// status 会回显当前配置原文，模型写完能自己核一遍：
+// 配置：.../round-loop/<hash>.json
+// 开场句：继续推进 {{doc}} 的第 {{round}} 轮。
+// 收尾句：把这一轮的结果写回 {{doc}}。
+// 颗粒度：一次一项
+// 轮数上限：5 轮
+// 等待超时：90 分钟
+// 会话设置：对话模式 preset-a；运营商 deepseek；模型 deepseek-chat；思考强度 high
+// 终验命令：已配置（命令原文只在面板里看，这里不回显）
+```
+
+```js
+round_loop({ action: 'check', doc: 'D:\\work\\plan.md' })
+// 检验 D:\work\plan.md：没过（退出码 1）
+// - 缺少小节 ## 清单
+// 下一步：按上面每一条修好文档（缺哪节补哪节）……
+```
 
 ### `format` 怎么用
 

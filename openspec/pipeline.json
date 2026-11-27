@@ -87,11 +87,11 @@
       "prompt": "先读 openspec/changes/round-loop-open-prefix/ 下的 proposal.md、design.md、tasks.md，按 tasks 逐条做，做完把复选框勾上。\n\n验收（全过才算完）：\n  cd F:\\project\\dsh\\plugins\\dsh-round-loop\n  node --test test/*.test.mjs\n  openspec validate round-loop-open-prefix --strict\n\n重点是 test/template.test.mjs 与 test/open-round.test.mjs 里新增的前缀用例：含路径不重复、不含路径自动加、收尾句不加。前缀文案以 round-loop-wait 已定的三档退出码为准。真机那条做不了就如实写「未验证 + 原因」，不要伪造。\n\n全过就归档：openspec archive round-loop-open-prefix -y\n\n纪律：只改本 change 目录与 proposal/design 点名的源码和测试；不要自己 git add / git commit（归档后 Host 统一提交）；不改别的 change 目录、不改 openspec/specs 主规格。",
       "commit": true,
       "approved": "2026-11-27T09:32:56.705Z",
-      "status": "running",
-      "note": "",
+      "status": "done",
+      "note": "对话跑完了，已归档（archive/2026-11-27-round-loop-open-prefix）\n已提交 f4b1181",
       "sessionId": "session-e7e1b495-9f6e-45b5-be84-12df25ee35ee",
       "reviveCount": 0,
-      "updatedAt": "2026-11-27T09:32:56.775Z"
+      "updatedAt": "2026-11-27T09:37:55.542Z"
     },
     {
       "id": "round-loop-agent-api",
@@ -108,12 +108,12 @@
       "effort": "max",
       "prompt": "先读 openspec/changes/round-loop-agent-api/ 下的 proposal.md、design.md、tasks.md，按 tasks 逐条做，做完把复选框勾上。\n\n验收（全过才算完）：\n  cd F:\\project\\dsh\\plugins\\dsh-round-loop\n  node --test test/*.test.mjs\n  openspec validate round-loop-agent-api --strict\n\n新增动作 load / save / check 与 status 配置回显，测试按 tasks 点名的 test/tool-save.test.mjs、test/tool-load.test.mjs、test/tool-actions.test.mjs 来。gate 仍然只能人配：传了要忽略并说明；status 不回显 gate 原文。真机那条做不了就如实写「未验证 + 原因」，不要伪造。\n\n全过就归档：openspec archive round-loop-agent-api -y\n\n纪律：只改本 change 目录与 proposal/design 点名的源码和测试；不要自己 git add / git commit（归档后 Host 统一提交）；不改别的 change 目录、不改 openspec/specs 主规格。",
       "commit": true,
-      "approved": "",
-      "status": "pending",
+      "approved": "2026-11-27T09:37:57.675Z",
+      "status": "running",
       "note": "",
-      "sessionId": "",
+      "sessionId": "session-9aeb4b61-44e8-4900-b9db-adfbd9bab70d",
       "reviveCount": 0,
-      "updatedAt": ""
+      "updatedAt": "2026-11-27T09:37:57.798Z"
     }
   ]
 }

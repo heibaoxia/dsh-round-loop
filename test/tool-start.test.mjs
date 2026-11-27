@@ -114,3 +114,25 @@ test('start 传 gate 不能覆盖人已配置的终验命令', async () => {
     assert.equal(config.gate, 'node --version', '人配置的终验命令必须原样保留');
   });
 });
+
+test('没模板：拒绝时配置文件一个字节都不写（不留半份配置）', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    const file = configFile(workspace.configDir, docPath);
+
+    // 还没有配置文件：被拒绝之后也不许凭空建一份。
+    const first = await tool.execute({ action: 'start', doc: docPath, close: '收尾 {{doc}}' });
+    assert.match(first.text, /缺开场句模板/);
+    assert.equal(fs.existsSync(file), false, '拒绝时不许写配置文件');
+    assert.equal(inspect(docPath).state, 'blocked');
+
+    // 已有配置文件：被拒绝之后内容原样。
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}' });
+    const before = fs.readFileSync(file, 'utf8');
+    const second = await tool.execute({ action: 'start', doc: docPath });
+    assert.match(second.text, /缺收尾句模板/);
+    assert.equal(fs.readFileSync(file, 'utf8'), before);
+    assert.equal(inspect(docPath).state, 'blocked');
+  });
+});
+
