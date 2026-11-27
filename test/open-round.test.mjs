@@ -222,3 +222,78 @@ test('全局默认模板给没保存过设置的计划；计划自己存过的�
     workspace.cleanup();
   }
 });
+// ---------- 开场前缀：插件自动加，模板里再写一遍也不重复 ----------
+
+test('开场句以「请阅读这份任务文档」加绝对路径开头，约定跟在后面', async () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, {
+      open: '这一轮只勾一项。',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+    });
+    const { runner, calls } = makeRunner({ configDir: workspace.configDir });
+    assert.equal((await runner.tickOne(docPath)).action, 'opened');
+
+    const text = calls.prompt[0].content[0].text;
+    assert.match(text, /^请阅读这份任务文档/);
+    assert.ok(text.includes(docPath), '前缀里的路径就是这份文档的绝对路径');
+    assert.equal(text.split(docPath).length - 1, 1, '路径只出现一次：' + text);
+    assert.ok(text.includes('本轮约定'));
+    assert.ok(text.indexOf('本轮约定') < text.indexOf('这一轮只勾一项'), '约定在前，人写的正文在后');
+    assert.ok(text.trimEnd().endsWith('这一轮只勾一项。'), '人写的那句原样在最后');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('开场句：模板里已经写了路径就不再重复，约定照加', async () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, {
+      open: '阅读 ' + docPath + ' 的第 {{round}} 轮。',
+      close: '收尾 {{doc}}',
+      settleSeconds: 0,
+    });
+    const { runner, calls } = makeRunner({ configDir: workspace.configDir });
+    assert.equal((await runner.tickOne(docPath)).action, 'opened');
+    const text = calls.prompt[0].content[0].text;
+    assert.equal(text.split(docPath).length - 1, 1, '同一份路径只出现一次：' + text);
+    assert.doesNotMatch(text, /请阅读这份任务文档/);
+    assert.ok(text.includes('本轮约定'), '约定是协议，照加');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('收尾句不加前缀：只有人写的那一句', async () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'worked', round: 0, items: ['- [x] 一', '- [ ] 二'] });
+    stampState(docPath, (model) => {
+      model.state = 'worked';
+      model.round = 0;
+      model.session = 'session-prev';
+      model.baseline = '0000000000000000';
+      model.extras.active = '1';
+      model.extras.activeSince = new Date(Date.now() - 6 * 60_000).toISOString();
+    });
+    saveConfig(workspace.configDir, docPath, {
+      open: '开场 {{doc}}',
+      close: '这一轮收尾：只写记录。',
+      settleSeconds: 0,
+    });
+    const { runner, calls } = makeRunner({ configDir: workspace.configDir });
+    const result = await runner.tickOne(docPath);
+    assert.equal(result.action, 'closing', JSON.stringify(result));
+    const text = calls.prompt.at(-1).content[0].text;
+    assert.equal(text, '这一轮收尾：只写记录。', '收尾句就是模板本身');
+    assert.equal(text.includes('本轮约定'), false);
+    assert.equal(text.includes('请阅读这份任务文档'), false);
+    assert.equal(text.includes('----------'), false);
+  } finally {
+    workspace.cleanup();
+  }
+});

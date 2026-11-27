@@ -20,6 +20,7 @@ import {
   stubFetch,
   textOf,
 } from './panel-harness.mjs';
+import { openingPrefix } from '../lib/runner.mjs';
 
 let plugin = null;
 async function loadClient() {
@@ -591,4 +592,47 @@ test('设置还没读到：保存禁用并说明，免得把四项会话设置�
   } finally {
     stub.restore();
   }
+});
+// ---------- 开场句上方的只读前缀提示 ----------
+
+test('开场句上方有只读提示：写明会自动加这份路径与本轮约定，且不随输入变化', async () => {
+  const client = await loadClient();
+  const dialog = renderPanel(client, { snapshot: loadedPayload(), dialog: 'settings', settingsView: SETTINGS_VIEW });
+  const hint = dialog.nodes.find((node) => node.props?.['data-rl-open-prefix']);
+  assert.ok(hint, '弹窗里要有一段前缀提示；实际：' + dialog.text.slice(0, 400));
+  assert.equal(hint.type, 'div', '只读文字：不是 input / textarea');
+  assert.equal('value' in hint.props, false, '只读提示没有 value，不参与保存');
+  const hintText = textOf(hint.children);
+  assert.ok(hintText.includes(PLAN_PATH), '提示要写出当前计划的真实路径：' + hintText);
+  assert.match(hintText, /自动/);
+  assert.match(hintText, /本轮约定/);
+
+  // 两处各维护文本，这里钉住同一套说法（Host 加的与面板说的不能对不上）。
+  const prefix = openingPrefix(PLAN_PATH, { rendered: '' });
+  for (const anchor of ['本轮约定', 'wait', '轮询']) {
+    assert.ok(hintText.includes(anchor), '提示里要有：' + anchor);
+    assert.ok(prefix.includes(anchor), '开场前缀里也要有：' + anchor);
+  }
+
+  // 改了开场句，提示还是同一段（它说的是插件会加什么，不是草稿）。
+  const edited = renderPanel(client, {
+    snapshot: loadedPayload(),
+    dialog: 'settings',
+    settingsView: SETTINGS_VIEW,
+    draftEdit: { open: '完全不同的开场句' },
+  });
+  const editedHint = edited.nodes.find((node) => node.props?.['data-rl-open-prefix']);
+  assert.equal(textOf(editedHint.children), hintText, '提示不随输入变化');
+});
+
+test('没有计划时不渲染前缀提示', async () => {
+  const client = await loadClient();
+  const dialog = renderPanel(client, {
+    snapshot: loadedPayload(),
+    dialog: 'settings',
+    settingsView: { ...SETTINGS_VIEW, plan: null },
+  });
+  assert.ok(dialog.text.includes('新对话设置'), '弹窗本身还在');
+  assert.equal(dialog.text.includes('本轮约定'), false, '没有计划就没有前缀提示');
+  assert.equal(dialog.nodes.some((node) => node.props?.['data-rl-open-prefix']), false);
 });

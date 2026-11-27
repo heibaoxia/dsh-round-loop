@@ -14,6 +14,8 @@
   附注（实现中发现、必须一起修的一处）：状态块的写入器 `renderStateBlock` 会把带引号的值转义成 `\"`，而读取器 `parseDoc` 的 `unquote` 只脱外层引号、不还原转义——于是任何以引号开头的值（例如 `"C:\Program Files\nodejs\node.exe" tools\wait.mjs` 这种命令）每写一次就多一层反斜杠，插件改写状态块时会把 `wait` 改坏。按 `formatValue` 的转义方向在 `lib/core/state-block.mjs` 的 `unquote` 里补了对称还原（只影响「整值被引号包住」的情况），`test/wait-probe.test.mjs` 的命令就带引号，直接覆盖了这条往返。
 - [x] 2.2 缓存与重复执行：同一拍的 `snapshot`、`status`、`tickOne` 复用一次结果，不重复起进程；进程起不来只算「坏」，不让 ticker 抛异常。验收：`node --test test/wait-probe.test.mjs`，断言一次 tick 只 spawn 一次
   实测：探针结果按文档缓存在内存（`waitProbes`），`snapshot` / `status` 只读缓存、`tickOne` 到点才起进程；用例用「被执行的脚本自己往 `wait-count.txt` 记一笔」来数真实进程数：第一拍 1 次、紧接着的第二拍仍是 1 次、两次 `snapshot` 仍是 1 次、29 秒时仍是 1 次、满 30 秒才 2 次。探针自身抛错被 catch 成「条件坏了」，ticker 不抛。
+- [x] 2.3 探针执行时 MUST 给子进程两个环境变量：`ROUND_STARTED_MS`（本轮开始的毫秒时间戳，取自状态块 `extras.activeSince`，取不到传空串）与 `ROUND_DOC`（任务文档绝对路径）；历史归档不许让条件瞬间成立。验收：`node --test test/wait-probe.test.mjs` 新增「归档目录 mtime 早于 ROUND_STARTED_MS 时不判满足」，并断言两个环境变量真的送到了子进程
+  实测：`runWaitCommand` 的环境是 `{ ...process.env, ROUND_STARTED_MS, ROUND_DOC }`（进程本身要靠 PATH 跑起来，别的宿主内部状态一概不外传）。用例在工作区里放一个 `archive/pipeline` 目录、mtime 设成「本轮开始前一小时」，探针按「归档 mtime 晚于 `ROUND_STARTED_MS` 才算满足」判：第一拍退 1、状态仍是 worked（历史归档没有让条件瞬间成立）；把目录 mtime 刷到现在、时钟推 30 秒后再拍，退 0、进 closing。同一用例读回子进程写的 `probe-env.txt`，逐字断言 `ROUND_STARTED_MS` 等于 `Date.parse(activeSince)`、`ROUND_DOC` 等于文档绝对路径。`node --test test/wait-probe.test.mjs` → 9 项全过。
 
 ## 3. 停止条件：坏条件与超时
 
@@ -49,7 +51,7 @@
 - [x] 7.1 `lib/config-store.mjs` 增加 `waitTimeoutMinutes: 720`、`waitEverySeconds: 30`、`waitCommandTimeoutMs: 60000`，并在面板「更多」里放出超时一项。验收：`node --test test/config-store.test.mjs` 全过，新增默认值断言
   实测：三个字段进 `CONFIG_DEFAULTS` 与 `NUMBER_FIELDS`（存进文件是数字）；`test/config-store.test.mjs` 新增一条：三个默认值对得上，写 `'5' / 10 / 2000` 读回来是数字 5 / 10 / 2000。面板「更多」里多了「等待超时（分钟）」输入框，随 `planConfigOf` 一起保存（`start` 的 `pickConfigPatch` 也认这个键）。
 - [x] 7.2 全量离线回归与规范校验：`node --test test/*.test.mjs` 全过；`openspec validate round-loop-wait --strict` 通过
-  实测：`node --test test/*.test.mjs` → 461 项全过（0 失败，8.0 秒；本次 change 前是 433 项，新增 28 项）。`openspec validate round-loop-wait --strict` → `Change 'round-loop-wait' is valid`（退出码 0）。
+  实测：`node --test test/*.test.mjs` → 461 项全过（0 失败，8.0 秒；本次 change 前是 433 项，新增 28 项）。`openspec validate round-loop-wait --strict` → `Change 'round-loop-wait' is valid`（退出码 0）。随后补 2.3（探针环境变量）又加一条用例，全量回归是 462 项，同样全过。
 - [ ] 7.3 真机一条：写一份测试计划，`wait` 指向一个先退 1、再退 0 的脚本，确认面板从「还在等」变「已满足」、收尾句在满足后才到达；再点一次「跳过等待」，确认不等也能收尾。验证：录屏或截图，写进任务记录
   未验证（真机 GUI 那一步）：本机桌面版 DSH 仍在跑本 change 之前的插件代码——`~/.dsh/round-loop/round-loop.log` 最后一次「工具注册成功」是 2026-11-27T08:31:41Z（本地 16:31），而这次改动落在本地 17:24–17:26；宿主不重载 `lib/*.js`，面板也就不会渲染新的等待块。要真机看，得重启桌面版宿主（它同时托管着用户正在用的会话），这一轮不做，也不冒充做过。
   实际做了的（不是面板截图，但每一步都是真的）：`node` 起一个临时工作区，写 `round-loop/plan.md`（state=worked、`wait: node tools/wait-pipeline.mjs`），`tools/wait-pipeline.mjs` 只有 `pipeline.done` 存在时才退 0；用真的 `apply()` 挂 ticker（200ms 一拍、`waitEverySeconds=1`、`settleSeconds=2`），只把宿主的 sessionController 换成假的。实测输出：

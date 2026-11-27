@@ -265,3 +265,68 @@ test('check 忽略 wait：一条命令也能通过格式校验（它不是枚举
     ctx.workspace.cleanup();
   }
 });
+
+test('历史归档不算这一轮：ROUND_STARTED_MS / ROUND_DOC 交给探针，早于开轮的标记不判满足', async () => {
+  const workspace = tempDir();
+  try {
+    const startedAt = Date.now() - 5 * 60_000; // 本轮 5 分钟前开始
+    const archiveDir = path.join(workspace.dir, 'archive', 'pipeline');
+    fs.mkdirSync(archiveDir, { recursive: true });
+    const historical = new Date(startedAt - 60 * 60_000); // 上一次留下的归档：一小时前
+    fs.utimesSync(archiveDir, historical, historical);
+
+    // 探针：归档目录存在、且 mtime 晚于本轮开始才算满足；顺手把两个环境变量记下来。
+    const probeFile = path.join(workspace.dir, 'tools', 'wait-changes.mjs');
+    fs.mkdirSync(path.dirname(probeFile), { recursive: true });
+    fs.writeFileSync(
+      probeFile,
+      [
+        "import fs from 'node:fs';",
+        "import path from 'node:path';",
+        "fs.writeFileSync('probe-env.txt', String(process.env.ROUND_STARTED_MS || '') + '\\n' + String(process.env.ROUND_DOC || '') + '\\n');",
+        "const started = Number(process.env.ROUND_STARTED_MS || 0);",
+        "let ok = false;",
+        "try { ok = fs.statSync(path.resolve('archive/pipeline')).mtimeMs > started; } catch {}",
+        'process.exit(ok ? 0 : 1);',
+      ].join('\n'),
+      'utf8',
+    );
+
+    const docPath = makeDoc(workspace.dir, 'plan.md', {
+      state: 'ready',
+      round: 1,
+      items: ['- [x] 一', '- [ ] 二'],
+    });
+    saveConfig(workspace.configDir, docPath, { ...TEMPLATES, waitTimeoutMinutes: 60 });
+    // 时钟停在「本轮开始」那一刻，探针的 30 秒限频由测试自己推进。
+    const clock = makeClock(startedAt);
+    const runner = makeRunner({ configDir: workspace.configDir, now: clock.now, clock: clock.clock }).runner;
+
+    arm(docPath, 'node tools/wait-changes.mjs');
+    stampState(docPath, (model) => {
+      model.extras = { ...model.extras, activeSince: new Date(startedAt).toISOString() };
+    });
+
+    const first = await runner.tickOne(docPath);
+    assert.equal(first.action, 'wait', JSON.stringify(first));
+    const snap1 = runner.snapshot(docPath);
+    assert.equal(snap1.wait.state, 'waiting');
+    assert.equal(snap1.wait.lastCode, 1, '早于 ROUND_STARTED_MS 的归档不许让条件成立');
+
+    // 两个环境变量真的送到子进程里了。
+    const envLines = fs.readFileSync(path.join(workspace.dir, 'probe-env.txt'), 'utf8').split('\n');
+    assert.equal(envLines[0], String(startedAt), 'ROUND_STARTED_MS 取自状态块 extras.activeSince');
+    assert.equal(envLines[1], path.resolve(docPath), 'ROUND_DOC 是任务文档绝对路径');
+
+    // 本轮开始之后归档才出现（mtime 更新到现在）→ 条件成立。
+    const fresh = new Date();
+    fs.utimesSync(archiveDir, fresh, fresh);
+    clock.advance(30_000);
+    const second = await runner.tickOne(docPath);
+    assert.equal(second.action, 'closing', JSON.stringify(second));
+    assert.equal(runner.snapshot(docPath).wait.lastCode, 0, '本轮开始之后的归档才算完成');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
