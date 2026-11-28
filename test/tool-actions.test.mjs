@@ -30,16 +30,35 @@ function runningDoc(workspace, { session = 'session-live', round = 2 } = {}) {
   return docPath;
 }
 
-test('stop：写 blocked(human-stop)，不删会话', async () => {
+test('stop：跑着的时候只排本轮结束后停，不写 blocked、不动会话', async () => {
   await withTool(async ({ tool, workspace }) => {
     const docPath = runningDoc(workspace);
     saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
     const result = await tool.execute({ action: 'stop', doc: docPath });
-    assert.match(result.text, /停了/);
+    assert.match(result.text, /第 3 轮/);
+    assert.match(result.text, /排上了/);
+    const after = inspect(docPath);
+    assert.equal(after.state, 'running');
+    assert.equal(after.block.extras.stopAfter, '1');
+    assert.equal(after.block.session, 'session-live');
+  });
+});
+
+test('stop：ready 时立刻写 blocked(human-stop)，resume 能接着跑', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 2, items: ['- [ ] 一', '- [ ] 二'] });
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+
+    const stopped = await tool.execute({ action: 'stop', doc: docPath });
+    assert.match(stopped.text, /已经停住/);
     const after = inspect(docPath);
     assert.equal(after.state, 'blocked');
     assert.equal(after.block.reason, 'human-stop');
-    assert.equal(after.block.session, 'session-live');
+
+    const resumed = await tool.execute({ action: 'resume', doc: docPath });
+    assert.match(resumed.text, /恢复了/);
+    assert.equal(inspect(docPath).state, 'ready');
+    assert.equal(inspect(docPath).block.reason, null);
   });
 });
 
@@ -51,13 +70,6 @@ test('resume：只从 blocked 生效；对 running 调要拒绝', async () => {
     const refused = await tool.execute({ action: 'resume', doc: docPath });
     assert.match(refused.text, /现在就在跑/);
     assert.equal(inspect(docPath).state, 'running');
-
-    await tool.execute({ action: 'stop', doc: docPath });
-    const resumed = await tool.execute({ action: 'resume', doc: docPath });
-    assert.match(resumed.text, /恢复了/);
-    const after = inspect(docPath);
-    assert.equal(after.state, 'ready');
-    assert.equal(after.block.reason, null);
   });
 });
 
@@ -98,7 +110,7 @@ test('peek：只读，不发任何消息', async () => {
 
 test('status：说清第几轮、状态、清单、卡住原因', async () => {
   await withTool(async ({ tool, workspace }) => {
-    const docPath = runningDoc(workspace);
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 2, items: ['- [ ] 一', '- [ ] 二'] });
     saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
     await tool.execute({ action: 'stop', doc: docPath });
     const result = await tool.execute({ action: 'status', doc: docPath });

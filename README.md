@@ -339,12 +339,19 @@ runner 在写 `running` 时把当时的值存进 `progressBaseline`（`12/15`）
 | 层 | 什么时候停 | 谁判 | 文档里的原因 |
 |---|---|---|---|
 | 文档不合法 | 每拍 `check` 退出码非 0（含 `closing` 安静后的收尾复核） | ticker | `check-failed`（文档 check 没过） |
-| 人点停 | 面板「停」/ 工具 `stop` | 工具 | `human-stop`（人叫停） |
+| 本轮结束后停 | 面板「停」/ 工具 `stop`：跑着三态只排停，这一轮收尾事务里生效；`ready` 时立刻停住 | 插件 | `human-stop`（人叫停） |
 | 轮数上限 | 已收 `maxRounds`（默认 20）轮、清单还有未勾项 | ticker | `max-rounds`（到轮数上限） |
 | 连续 2 轮空转 | 收尾时两个累计量连续两轮都没有增加 | ticker | `idle-rounds`（连续 2 轮空转） |
 | 终验非 0 | 清单清空后终验命令退出码非 0 / 超时（默认 600 秒） | ticker | `gate-failed`（终验没过） |
 | 外部等待条件坏了 | `wait` 命令退出码既不是 0 也不是 1、命令起不来、或单次超时（默认 60 秒） | ticker | `wait-broken`（外部等待条件坏了） |
 | 等外部事件超时 | 这一轮等 `wait` 已经超过 `waitTimeoutMinutes`（默认 720 分钟） | ticker | `wait-timeout`（等外部事件超时） |
+
+「停」只有一种停法：**这一轮照常收完，下一轮不开**。跑着的三种状态（`running` / `worked` / `closing`）
+按下它不改状态、不打断当前这一轮，只给状态块加一行 `stopAfter`（`worked` 还在等外部事件时顺手清掉 `wait`）：
+这一轮该归档的归档、该记账的记账，收尾事务那一刻才把本该写 `ready` 的地方改写成 `blocked(human-stop)`。
+`ready` 时没有正在跑的轮次，按下就立刻停住。反悔的路径是「等这一轮收完 → 停住 → 点恢复」，已归档的活不重做；
+要立刻掐断某一轮，请直接去那个会话里操作，插件不替人做这件难恢复的事。
+`stopAfter` 不参与任何判定：假完成 / 进度回退 / 空转 / 终验没过照样按更具体的原因停。
 
 两条豁免：`done` 只进不出，被人改坏只在面板提示、一个字节都不写；`running` 且 `owner` 不是本 Host
 （别的 Host 正在跑）时不判、也不写 `blocked`，只在自己的面板备注里说明。`running` 期间不判，
@@ -440,6 +447,10 @@ wait: node tools/wait-pipeline.mjs
 
 **主按钮按状态只出现一个**：`ready` 给「开始」，`running` / `worked` / `closing` 给「停」，`blocked` 给「恢复」，
 `done` 什么都不给（只写「这一份做完了，不再开对话。」）。三个按钮不会一起摊在界面上。
+
+**「停」= 本轮结束后停**：这一轮照常收完，然后停住，不打断当前这一轮 —— 按钮下面就写着这句话。
+排上之后这一行变成「已排：这一轮收完就停，不再开下一轮」；排没排只看快照里的 `stopAfter`，面板不自己记。
+没有「立刻打断这一轮」的入口；要立刻停手就去那个会话里操作。
 
 监控窗口以 Host 每 2 秒推来的那一份快照为准（SSE `/round-loop/api/plan/events`）；
 面板不存自己的一份，也不拿上一拍的数据覆盖新快照。
@@ -618,7 +629,7 @@ node --test test/panel-status.test.mjs         # 两段顺序、折叠、只读�
 |---|---|---|
 | `start` | = `save` + 上膛：先校验、后写配置，再把 `blocked → ready`，之后每轮由 ticker 自动接 | 文档不存在 / 没有状态块 / `check` 不过 / 缺开场句或收尾句模板 / 已经在跑（返回当前轮号，不再建会话）。终验命令只能由人在面板配置里写：`start` 的 `gate` 参数会被忽略，不执行 Agent 提供的命令 |
 | `status` | 第几轮、状态、清单、卡住原因、下一步 | 只读 |
-| `stop` | 写 `blocked`（人叫停），不删会话、不清轮次记录；`cancel: true` 顺带取消那一轮 | 已经 `blocked` / `done` |
+| `stop` | 排「本轮结束后停」：跑着三态（`running` / `worked` / `closing`）只加 `stopAfter`，不改状态、不加轮次记录、不打断这一轮（`worked` 有 `wait` 时一并清掉）；`ready` 时立刻写 `blocked(human-stop)`；返回第几轮与接下来等谁 | 已经 `blocked` / `done`（只回话）；已经排过停（只回「已经排上了」，不重复写盘） |
 | `resume` | 只从 `blocked` 回到 `ready`，清掉原因与空转计数 | 不是 `blocked` |
 | `tell` | 给文档里记着的那个会话送一句话 | `session` 为空 / 会话已关 |
 | `peek` | 只读：当前轮、清单、最近的轮次记录、面板备注 | 只读，不发消息 |
@@ -665,7 +676,7 @@ round_loop({ action: 'save', doc: 'D:\\work\\round-loop\\plan.md', open: '...', 
 返回文本里说明一句。`status` 只回「终验命令已配置 / 没配置」，不回显命令原文（命令里可能有钥匙）。
 
 `save` 与 `start` 被拒绝时配置文件一个字节都不动：文档不合法、缺一句模板、或者这份文档正在跑
-（`running` / `worked` / `closing`，先 stop 再改）。
+（`running` / `worked` / `closing`：先按「停」等这一轮收完，或去会话里结束这一轮，再改）。
 
 ```js
 // status 会回显当前配置原文，模型写完能自己核一遍：

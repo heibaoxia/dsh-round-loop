@@ -132,6 +132,84 @@ test('最后一轮：归档后活跃清单清空 → done，进度基线清掉',
   }
 });
 
+test('排了停：这一轮照常归档，收尾那一刻写 blocked(human-stop)，轮号记成这一轮', async () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', {
+      state: 'ready',
+      round: 0,
+      items: ['- [x] 一', '- [x] 二', '- [ ] 三', '- [ ] 四'],
+    });
+    const { runner } = start(workspace, docPath);
+    await openRound(runner, docPath);
+    agentEdits(docPath, [['- [ ] 三', '- [x] 三']]);
+
+    const stopped = await runner.stop(docPath);
+    assert.equal(stopped.ok, true, stopped.text);
+    assert.equal(readDoc(docPath).block.extras.stopAfter, '1');
+
+    const result = await finishRound(runner, docPath);
+    assert.equal(result.action, 'blocked', JSON.stringify(result));
+
+    const doc = readDoc(docPath);
+    assert.equal(doc.block.state, 'blocked');
+    assert.equal(doc.block.reason, 'human-stop');
+    assert.equal(doc.block.round, 1, '这一轮确实收完了，轮号要记上（恢复后不许重跑同一个轮号）');
+    assert.equal(doc.block.extras.stopAfter, undefined, '收尾事务 MUST 清掉 stopAfter');
+    assert.equal(doc.block.session, null);
+    assert.deepEqual(doc.checklist.items.map((item) => item.raw), ['- [ ] 四']);
+    assert.deepEqual(doc.archive.items.map((item) => item.raw), ['- 一', '- 二', '- 三']);
+    const records = recordLines(doc);
+    assert.match(records.at(-1), /第 1 轮 .*卡住（人叫停） .*归档 3 项/);
+    assert.equal(records.filter((line) => /第 1 轮/.test(line)).length, 1, '轮次记录只许一行');
+    assert.equal(checkDocument(doc).exitCode, 0, JSON.stringify(checkDocument(doc).problems));
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('排了停但这一轮做完 / 假完成：原因保留更具体的那一个，stopAfter 被忽略', async () => {
+  const workspace = tempDir();
+  try {
+    // ① 清单清空 → done：没有下一轮可挡。
+    const donePath = makeDoc(workspace.dir, 'done.md', {
+      state: 'ready',
+      round: 0,
+      items: ['- [x] 一', '- [ ] 二'],
+    });
+    const { runner } = start(workspace, donePath);
+    await openRound(runner, donePath);
+    agentEdits(donePath, [['- [ ] 二', '- [x] 二']]);
+    await runner.stop(donePath);
+    const done = await finishRound(runner, donePath);
+    assert.equal(done.action, 'done', JSON.stringify(done));
+    const doneDoc = readDoc(donePath);
+    assert.equal(doneDoc.block.state, 'done');
+    assert.equal(doneDoc.block.extras.stopAfter, undefined);
+    assert.match(recordLines(doneDoc).at(-1), /→ done/);
+    assert.doesNotMatch(recordLines(doneDoc).at(-1), /人叫停/);
+
+    // ② 这一轮清单一行没动 → false-done 比「人叫停」更具体。
+    const falsePath = makeDoc(workspace.dir, 'false.md', {
+      state: 'ready',
+      round: 0,
+      items: ['- [x] 一', '- [ ] 二'],
+    });
+    const { runner: second } = start(workspace, falsePath);
+    await openRound(second, falsePath);
+    agentEdits(falsePath, [['- [ ] 二', '- [ ] 二（换个说法）']]);
+    await second.stop(falsePath);
+    assert.equal(readDoc(falsePath).block.extras.stopAfter, '1');
+    assert.equal((await second.tickOne(falsePath)).action, 'blocked');
+    const falseDoc = readDoc(falsePath);
+    assert.equal(falseDoc.block.reason, 'false-done', '排停不许把更具体的原因改成 human-stop');
+    assert.equal(falseDoc.block.extras.stopAfter, undefined);
+    assert.doesNotMatch(recordLines(falseDoc).at(-1), /人叫停/);
+  } finally {
+    workspace.cleanup();
+  }
+});
+
 test('终验失败：已归档项保留，状态写 blocked，不写 done', async () => {
   const workspace = tempDir();
   try {

@@ -128,6 +128,7 @@ test('/action stop 与 resume：等价于工具动作', async () => {
     context.route.handler(stop, stopRes);
     assert.equal(await waitFor(() => stopRes.ended), true);
     assert.equal(stopRes.json().snapshot.state, 'blocked');
+    assert.equal(stopRes.json().snapshot.stopAfter, false, '停住之后没有排停可显示');
 
     const resume = fakeReq({
       url: '/round-loop/api/action',
@@ -143,6 +144,40 @@ test('/action stop 与 resume：等价于工具动作', async () => {
   }
 });
 
+
+test('/action stop 对跑着的计划：只排本轮结束后停，快照发 stopAfter', async () => {
+  const context = await setup();
+  try {
+    const runningPath = makeDoc(context.workspace.dir, 'running.md', {
+      state: 'running',
+      round: 1,
+      items: ['- [ ] 一'],
+    });
+    stampState(runningPath, (model) => {
+      model.state = 'running';
+      model.round = 1;
+      model.owner = 'test-host';
+      model.session = 'session-live';
+    });
+    saveConfig(context.workspace.configDir, runningPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+
+    const req = fakeReq({
+      url: '/round-loop/api/action',
+      method: 'POST',
+      body: { action: 'stop', doc: runningPath },
+    });
+    const res = fakeRes();
+    context.route.handler(req, res);
+    assert.equal(await waitFor(() => res.ended), true);
+    const payload = res.json();
+    assert.equal(payload.ok, true, payload.text);
+    assert.equal(payload.snapshot.state, 'running');
+    assert.equal(payload.snapshot.stopAfter, true);
+    assert.equal(payload.snapshot.session, 'session-live');
+  } finally {
+    context.close();
+  }
+});
 
 test('/action skip-wait：清掉这一轮的 wait；已经不在等时只回说明、不写盘', async () => {
   const context = await setup();

@@ -202,6 +202,36 @@ test('每个状态只出现一个主按钮：ready 开始 / 跑着停 / blocked 
   }
 });
 
+// ---------- 「停」= 本轮结束后停 ----------
+
+test('跑着三态：「停」下面有一行说明，排上之后文案变了', async () => {
+  for (const state of ['running', 'worked', 'closing']) {
+    const pending = await render({
+      snapshot: planWith({ state, reason: null, reasonText: '', next: '', stopAfter: false }),
+    });
+    const hint = pending.nodes.find((node) => node.props?.['data-rl-stop-hint'] === '1');
+    assert.ok(hint, state + ' 要有停的说明行');
+    assert.equal(textOf(hint), '这一轮照常收完，然后停住，不打断当前这一轮');
+
+    const scheduled = await render({
+      snapshot: planWith({ state, reason: null, reasonText: '', next: '', stopAfter: true }),
+    });
+    const scheduledHint = scheduled.nodes.find((node) => node.props?.['data-rl-stop-hint'] === '1');
+    assert.ok(scheduledHint, state + ' 排上之后还要有说明行');
+    assert.equal(textOf(scheduledHint), '已排：这一轮收完就停，不再开下一轮');
+    assert.equal(mainButtons(scheduled).length, 1, '说明行不许带出第二个主按钮');
+  }
+});
+
+test('ready / blocked / done 不显示「停」的说明行', async () => {
+  for (const state of ['ready', 'blocked', 'done']) {
+    const rendered = await render({ snapshot: planWith({ state, stopAfter: true }) });
+    const hint = rendered.nodes.find((node) => node.props?.['data-rl-stop-hint'] === '1');
+    assert.equal(hint, undefined, state + ' 不该有停的说明行');
+    assert.equal(rendered.text.includes('这一轮收完就停'), false);
+  }
+});
+
 // ---------- 当前轮对照 ----------
 
 test('运行中：监控窗口同时给出文档阶段、会话阶段和对齐结果', async () => {

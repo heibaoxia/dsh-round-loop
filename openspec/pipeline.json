@@ -50,9 +50,9 @@
       "updatedAt": ""
     },
     {
-      "id": "N2",
+      "id": "N3",
       "kind": "change",
-      "change": "round-loop-panel-checklist",
+      "change": "round-loop-stop-after-round",
       "x": null,
       "y": null,
       "deps": [
@@ -64,12 +64,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-28T04:53:14.435Z",
+      "approved": "2026-11-28T08:16:25.019Z",
       "status": "running",
       "note": "",
-      "sessionId": "session-7d44305b-074e-4c43-a33f-26a1515c6fbb",
+      "sessionId": "session-ed7895f6-6a98-47a4-a26c-dac75b13e30f",
       "reviveCount": 0,
-      "updatedAt": "2026-11-28T04:53:14.512Z"
+      "updatedAt": "2026-11-28T08:16:25.144Z"
     }
   ]
 }

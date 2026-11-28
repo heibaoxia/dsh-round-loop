@@ -33,15 +33,6 @@
 - **WHEN** 第一轮收尾完成、状态回到 `ready`
 - **THEN** 下一轮由 ticker 自己开，用户这一侧不会再看到一次工具调用
 
-### Requirement: stop 只停不加锁
-
-`stop` MUST 把状态写成 `blocked`、原因 `human-stop`，并 MUST NOT 删除会话、MUST NOT 清理轮次记录。已经在跑的那一轮 MUST 被允许自然结束（可选 `cancel: true` 取消它）。
-
-#### Scenario: 半路收手
-
-- **WHEN** 第二轮跑着的时候人叫停
-- **THEN** 状态 `blocked`，会话还在，文档里的轮次记录完整保留
-
 ### Requirement: resume 只从 blocked 恢复
 
 `resume` MUST 只在状态为 `blocked` 时生效，MUST 清掉 `reason` 并写回 `ready`；状态不是 `blocked` 时 MUST 拒绝并说明当前状态。
@@ -213,3 +204,44 @@
 
 - **WHEN** 面板里配了终验命令，模型调 `status`
 - **THEN** 只看到「终验命令已配置」，看不到命令原文
+
+### Requirement: stop 排本轮结束后停
+
+`stop` MUST 只表达一种停法：这一轮照常收完，下一轮不开。它 MUST NOT 删除会话、MUST NOT 清理 `## 轮次记录`、MUST NOT 取消正在跑的那一轮。
+
+- 状态是 `running` / `worked` / `closing` 时，`stop` MUST 只给状态块加上 `stopAfter`，MUST NOT 改状态、MUST NOT 追加轮次记录、MUST NOT 改动轮号与两个进度基线。这一轮已经 `worked` 且声明了 `wait` 时，MUST 把清掉 `wait` 与加上 `stopAfter` 在同一次写入里完成（排了停就不必再等外部事件）。
+- 状态是 `ready` 时（没有正在跑的轮次），`stop` MUST 立刻写 `blocked(human-stop)`，并在 `## 轮次记录` 追加一行。
+- 状态是 `blocked` 或 `done` 时，`stop` MUST 只回一句说明，MUST NOT 写盘。
+- 同一个动作重复调用 MUST 只回「已经排上了」，MUST NOT 重复写盘。
+
+`stop` 的返回 MUST 说清「第几轮」「排上了还是已经停住」「接下来等谁」三件事。
+
+#### Scenario: 跑着的时候排停
+
+- **WHEN** 第二轮 `running` 时调用 `stop`
+- **THEN** 状态仍是 `running`，状态块多一行 `stopAfter`，`## 轮次记录` 没多行；这一轮收尾时写 `blocked(human-stop)`
+
+#### Scenario: 排停不打断这一轮
+
+- **WHEN** 第二轮 `running` 时调用 `stop`，之后这一轮继续勾清单、写 `worked`
+- **THEN** 收尾事务照常跑完，只是不写 `ready`；会话没被取消，`## 轮次记录` 里这一轮的行照旧
+
+#### Scenario: 等外部事件时排停
+
+- **WHEN** 状态是 `worked`，状态块里还有没满足的 `wait`，此时调用 `stop`
+- **THEN** `stopAfter` 与清掉 `wait` 一次写入，这一轮不再等外部事件，直接进收尾
+
+#### Scenario: 还没开跑时排停
+
+- **WHEN** 状态是 `ready` 时调用 `stop`
+- **THEN** 立刻写 `blocked(human-stop)`，因为本来就没有正在跑的轮次
+
+#### Scenario: 对已经停住的文件再停
+
+- **WHEN** 状态是 `blocked` 时调用 `stop`
+- **THEN** 返回「已经停着，要接着跑就恢复」，不重复写盘
+
+#### Scenario: 重复排停
+
+- **WHEN** 已经排了停，再调用一次 `stop`
+- **THEN** 返回「已经排上了」，状态块一个字节都没变

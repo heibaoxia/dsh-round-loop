@@ -67,6 +67,8 @@ test('format 的参数：doc + items[{text, checked}] + dryRun', async () => {
       assert.match(properties.action.description, new RegExp(action));
     }
     assert.equal(properties.workspace.type, 'string');
+    // stop 只有一种停法：没有 cancel 这条路（BREAKING，round-loop-stop-after-round）。
+    assert.equal('cancel' in properties, false);
   } finally {
     dispose();
     workspace.cleanup();

@@ -87,6 +87,28 @@ test('自造状态与空模型：退出码 1，不给新状态', () => {
   assert.equal(checkTransition('ready', 'nonsense').ok, false);
 });
 
+test('stopAfter：写收尾三态清掉，写中间三态原样保留', () => {
+  const withStop = (state) => model(state, { extras: { stopAfter: '1' } });
+  for (const [from, to] of [
+    ['closing', 'ready'],
+    ['worked', 'done'],
+    ['worked', 'blocked'],
+  ]) {
+    const result = transition(withStop(from), { to });
+    assert.equal(result.ok, true, result.message);
+    assert.equal('stopAfter' in result.block.extras, false, `写 ${to} 要清掉 stopAfter`);
+  }
+  for (const [from, to] of [
+    ['ready', 'running'],
+    ['running', 'worked'],
+    ['worked', 'closing'],
+  ]) {
+    const result = transition(withStop(from), { to });
+    assert.equal(result.ok, true, result.message);
+    assert.equal(result.block.extras.stopAfter, '1', `写 ${to} 要保留 stopAfter`);
+  }
+});
+
 test('写法细节：写 running 刷 baseline、离开 blocked 清 reason、extras 保留', () => {
   const running = transition(model('ready', { extras: { idle: 1 } }), { to: 'running', baseline: 'fedcba9876543210' });
   assert.equal(running.block.baseline, 'fedcba9876543210');

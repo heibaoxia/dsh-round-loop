@@ -14,7 +14,8 @@ import {
 } from '../lib/core/state-block.mjs';
 import { parseDocument } from '../lib/core/doc.mjs';
 import { checkDocument } from '../lib/core/check.mjs';
-import { readFixture, runCli, taskDoc, tempWorkspace, writeFile } from './helpers.mjs';
+import { readFile, readFixture, runCli, taskDoc, tempWorkspace, writeFile } from './helpers.mjs';
+import { makeDoc, makeRunner, tempDir } from './runner-helpers.mjs';
 
 const codes = (problems) => problems.map((problem) => problem.code);
 
@@ -167,6 +168,35 @@ test('进度字段坏格式：validateStateBlock 判格式错（退出码 1）',
 
   const good = parseDoc('<!-- round-loop\nformat: 2\nstate: ready\nround: 1\nprogressBaseline: 0/0\narchiveHash: 0123456789abcdef\n-->');
   assert.deepEqual(validateStateBlock(good), []);
+});
+
+test('写 running → running 且显式给基线：两个进度字段与清单指纹逐字不变', () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', {
+      state: 'running',
+      round: 2,
+      items: ['- [ ] 一'],
+      baseline: '1111111111111111',
+      progressBaseline: '1/3',
+      archiveHash: '2222222222222222',
+    });
+    const { runner } = makeRunner({ configDir: workspace.configDir });
+    const written = runner._internal.writeState(docPath, {
+      expect: 'running',
+      to: 'running',
+      baseline: '1111111111111111',
+      progressBaseline: '1/3',
+      archiveHash: '2222222222222222',
+    });
+    assert.equal(written.ok, true, written.message);
+    const after = parseDocument(readFile(docPath));
+    assert.equal(after.block.progressBaseline, '1/3');
+    assert.equal(after.block.archiveHash, '2222222222222222');
+    assert.equal(after.block.baseline, '1111111111111111');
+  } finally {
+    workspace.cleanup();
+  }
 });
 
 test('坏字段 fixture 的 check 退出 1，并指出字段名', () => {
