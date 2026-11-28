@@ -1,0 +1,66 @@
+# 工作时间冒烟记录（2026-11-28 19:36，Asia/Shanghai）
+
+这是任务 8.2「桌面面板手工冒烟」的文字记录。做法不是人点一遍桌面面板，而是把同一条判定链
+在**活的 Host 半身 + 真时钟 + 真 ticker + 真路由**上跑一遍（会话来自假 sessionController，
+不会真的建 DSH 会话），再用**真快照**渲染面板，取主按钮位与工作时间摘要的文案。
+
+复现：node test/manual/work-schedule-smoke.mjs（约 2 分钟，会真等到一分钟边界）
+
+=== 工作时间冒烟（真时钟）===
+现在: Sat Nov 28 2026 19:36:20 GMT+0800 (中国标准时间)
+计划: C:\Users\Maxingyu\AppData\Local\Temp\round-loop-smoke-9dq4ep\plan.md
+配置文件: C:\Users\Maxingyu\AppData\Local\Temp\round-loop-smoke-9dq4ep\config\settings.json
+
+--- ① 窗口外保存后 ---
+窗口: ["01:00-01:10"]
+PASS 面板保存时间表成功: true
+PASS 状态仍是 ready: "ready"
+PASS 窗口内: false
+PASS 没有建会话: 0
+下一个边界: {"at":"2026-11-29T01:00:00","label":"01:00","kind":"open"}
+状态块: <!-- round-loop | format: 2 | state: ready | round: 0 | -->
+面板主按钮位: 窗口外：01:00 自动开跑
+面板主按钮: []
+PASS 主按钮位有「窗口外：… 自动开跑」: true
+PASS 面板没有可点的「开始」: 0
+工作时间摘要: 今天算周末，窗口外；下一个边界：01:00 开保存关闭
+
+--- ② 窗口到点自动开一轮 ---
+窗口: ["19:37-20:07"]
+PASS 保存时间表成功: true
+PASS 到点前仍然是 ready: "ready"
+PASS 到点前没有建会话: 0
+PASS 窗口到了自己开一轮: true
+窗口开始: Sat Nov 28 2026 19:37:00 GMT+0800 (中国标准时间)
+变成 running 的时间: Sat Nov 28 2026 19:37:00 GMT+0800 (中国标准时间)
+PASS 只建了一个会话: 1
+状态块: <!-- round-loop | format: 2 | state: running | round: 0 | owner: DESKTOP-NGH9J4E:25064 | session: session-1 | baseline: 004e4926a1120875 | progressBaseline: 0/2 | archiveHash: e3b0c44298fc1c14 | updated: 2026-11-28T11:37:00.015Z | active: 1 | activeSince: 2026-11-28T11:37:00.006Z | -->
+
+--- ③ 窗口结束时正在跑 ---
+窗口: ["19:27-19:38"]
+PASS 保存时间表成功: true
+PASS 保存后仍在窗口内: true
+PASS 窗口已经结束: false
+PASS 状态没被窗口结束改掉: "running"
+PASS 会话没被取消: 0
+PASS 没有写 stopAfter: false
+PASS 没有写 blocked: false
+PASS 收尾后回到 ready: true
+PASS 收尾不是停住: false
+收尾句: "把结果写回 C:\\Users\\Maxingyu\\AppData\\Local\\Temp\\round-loop-smoke-"
+PASS 窗口外不再开下一轮: 1
+状态块: <!-- round-loop | format: 2 | state: ready | round: 1 | owner: DESKTOP-NGH9J4E:25064 | baseline: 8bc2a349b0150825 | progressBaseline: 1/2 | archiveHash: feacab6292f5bfac | updated: 2026-11-28T11:38:01.730Z | idle: 0 | prevCompleted: 1 | prevPlan: 2 | -->
+
+--- ④ 窗口内遇到 blocked ---
+PASS 写入 blocked(human-stop): "human-stop"
+PASS 保存一整天窗口: true
+PASS 窗口内仍然 blocked: "blocked"
+PASS 原因没被改: "human-stop"
+面板主按钮: ["恢复"]
+PASS blocked 仍给「恢复」: "恢复"
+PASS blocked 不写「自动开跑」: false
+状态块: <!-- round-loop | format: 2 | state: blocked | round: 1 | owner: DESKTOP-NGH9J4E:25064 | baseline: 8bc2a349b0150825 | progressBaseline: 1/2 | archiveHash: feacab6292f5bfac | reason: human-stop | updated: 2026-11-28T11:38:01.730Z | idle: 0 | prevCompleted: 1 | prevPlan: 2 | -->
+保存后的时间表: {"enabled":true,"workday":["00:00-24:00"],"weekend":["00:00-24:00"],"holiday":["00:00-24:00"],"holidayDates":[]}
+
+=== 结论 ===
+PASS 全部检查通过

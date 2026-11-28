@@ -3,6 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 
 import { apply } from '../lib/index.js';
 import { fakeHost, inspect, makeDoc, saveConfig, stampState, tempDir, configFile } from './runner-helpers.mjs';
@@ -112,6 +113,23 @@ test('start 传 gate 不能覆盖人已配置的终验命令', async () => {
     assert.match(result.text, /已挂上/);
     const config = JSON.parse(fs.readFileSync(configFile(workspace.configDir, docPath), 'utf8'));
     assert.equal(config.gate, 'node --version', '人配置的终验命令必须原样保留');
+  });
+});
+
+test('start 传 schedule 被忽略，并说明只能由人在面板里配', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+    const result = await tool.execute({
+      action: 'start',
+      doc: docPath,
+      schedule: { enabled: true, workday: ['00:00-24:00'], weekend: [], holiday: [], holidayDates: [] },
+    });
+    assert.match(result.text, /已挂上/);
+    assert.match(result.text, /工作时间表（schedule）只能由人在面板里配置/);
+    assert.match(result.text, /被忽略/);
+    const settingsFile = path.join(workspace.configDir, 'settings.json');
+    assert.equal(fs.existsSync(settingsFile), false, '工具动作不许写工作时间表');
   });
 });
 

@@ -53,6 +53,19 @@ test('描述一屏读完：少于 1200 字，且不写内部实现细节', async
   }
 });
 
+test('参数里没有时间表字段：agent 不能自己配工作时间', async () => {
+  const { definition, dispose, workspace } = await toolDefinition();
+  try {
+    const properties = definition.parameters.properties;
+    for (const key of ['schedule', 'workday', 'weekend', 'holiday', 'holidayDates']) {
+      assert.equal(Object.prototype.hasOwnProperty.call(properties, key), false, `多了参数：${key}`);
+    }
+  } finally {
+    dispose();
+    workspace.cleanup();
+  }
+});
+
 test('format 的参数：doc + items[{text, checked}] + dryRun', async () => {
   const { definition, dispose, workspace } = await toolDefinition();
   try {

@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import { parseDocument } from '../lib/core/doc.mjs';
 import { checkDocument } from '../lib/core/check.mjs';
 import { copyFixture, fileFootprint, readFile, readFixture, runCli, tempWorkspace } from './helpers.mjs';
-import { makeRunner, saveConfig, tempDir } from './runner-helpers.mjs';
+import { makeDoc, makeRunner, saveConfig, tempDir } from './runner-helpers.mjs';
 
 test('v1 夹具：check 退出 1，说明只接受 format: 2，文件字节与 mtime 都不动', () => {
   const workspace = tempWorkspace();
@@ -82,6 +82,52 @@ test('v1 文档：runner 不开轮，一个字节都不写', async () => {
     assert.equal(started.ok, false);
     assert.match(started.text, /format: 2/);
     assert.match(started.text, /格式化副本|adopt/);
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+// ---------- 工作时间表是加出来的能力：没有它时行为与以前完全一样（任务 7.1） ----------
+
+test('没有 schedule / enabled: false：decide 照旧 open，快照 window.configured=false', async () => {
+  const { decide, DEFAULT_SETTINGS } = await import('../lib/core/decide.mjs');
+  const { readSchedule } = await import('../lib/config-store.mjs');
+
+  const baseView = {
+    state: 'ready',
+    round: 0,
+    extras: {},
+    idleMs: 0,
+    total: 2,
+    done: 0,
+    remaining: 2,
+  };
+  const NOW = Date.parse('2026-12-02T15:00:00');
+  assert.equal(decide(baseView, NOW, DEFAULT_SETTINGS).kind, 'open', '没有 window 字段照旧开轮');
+
+  const workspace = tempDir();
+  try {
+    assert.equal(
+      decide({ ...baseView, window: readSchedule({ dir: workspace.configDir }) }, NOW, DEFAULT_SETTINGS).kind,
+      'open',
+      '没有时间表 = 不限制',
+    );
+    const { writeSchedule } = await import('../lib/config-store.mjs');
+    writeSchedule(
+      { enabled: false, workday: ['00:00-01:00'], weekend: [], holiday: [], holidayDates: [] },
+      { dir: workspace.configDir },
+    );
+    const view = readSchedule({ dir: workspace.configDir, now: new Date(NOW) });
+    assert.equal(view.configured, false);
+    assert.equal(view.open, true, '开关关掉 = 不限制');
+    assert.equal(decide({ ...baseView, window: view }, NOW, DEFAULT_SETTINGS).kind, 'open');
+
+    const { runner } = makeRunner({ configDir: workspace.configDir });
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+    const snap = runner.snapshot(docPath);
+    assert.equal(snap.window.configured, false, '快照里也是「没配」');
+    assert.equal(snap.window.open, true);
   } finally {
     workspace.cleanup();
   }

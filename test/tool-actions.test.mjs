@@ -2,8 +2,10 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import { apply } from '../lib/index.js';
+import { settingsFileFor, writeSchedule } from '../lib/config-store.mjs';
 import { fakeHost, inspect, loadConfig, makeDoc, saveConfig, stampState, stateBlock, tempDir, writeDoc } from './runner-helpers.mjs';
 import { fileFootprint, readFile } from './helpers.mjs';
 
@@ -295,6 +297,41 @@ test('status：没有配置时明说「还没配 / 跟随默认」，不编造',
     assert.match(result.text, /收尾句：还没配/);
     assert.match(result.text, /对话模式 还没配/);
     assert.match(result.text, /终验命令：没配置/);
+  });
+});
+
+test('status：工作时间只回摘要（开 / 关、今天哪类、在不在窗口、下一个边界）', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'blocked', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+
+    const none = await tool.execute({ action: 'status', doc: docPath });
+    assert.match(none.text, /工作时间：没设，随时可开/);
+
+    // 三类日都按全天配：不依赖跑测试的时刻，摘要一定是「在窗口内」。
+    writeSchedule(
+      {
+        enabled: true,
+        workday: ['00:00-24:00'],
+        weekend: ['00:00-24:00'],
+        holiday: ['00:00-24:00'],
+        holidayDates: ['2027-01-01', '2027-01-02'],
+      },
+      { dir: workspace.configDir },
+    );
+    const result = await tool.execute({ action: 'status', doc: docPath });
+    assert.match(result.text, /工作时间：今天(工作日|周末|节假日)，全天在窗口内/);
+    assert.doesNotMatch(result.text, /2027-01-01|2027-01-02/, '不回显整份节假日列表');
+
+    // 坏表：按窗口外，并说明原因。
+    fs.writeFileSync(
+      settingsFileFor({ dir: workspace.configDir }),
+      JSON.stringify({ schedule: { enabled: true, workday: ['12:00-abc'] } }, null, 2),
+      'utf8',
+    );
+    const broken = await tool.execute({ action: 'status', doc: docPath });
+    assert.match(broken.text, /工作时间：配置有错，按窗口外处理/);
+    assert.match(broken.text, /工作日第 1 行/);
   });
 });
 

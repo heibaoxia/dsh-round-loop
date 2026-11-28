@@ -19,12 +19,14 @@ import {
   effectiveSessionSettings,
   normalizeConfig,
   readConfig,
+  readSchedule,
   readSettings,
   savePlanSession,
   saveTemplate,
   setDefaultTemplate,
   settingsFileFor,
   writeConfig,
+  writeSchedule,
 } from '../lib/config-store.mjs';
 import { planPaths } from '../lib/plan-store.mjs';
 import { makeDoc, tempDir } from './runner-helpers.mjs';
@@ -297,3 +299,107 @@ test('计划设置按固定路径存取：换计划后模型仍在，旧键保�
     workspace.cleanup();
   }
 });
+
+// ---------- 全局工作时间表（任务 2.1 / 2.2） ----------
+
+const SCHEDULE = Object.freeze({
+  enabled: true,
+  workday: ['12:00-13:50', '18:00-23:30'],
+  weekend: [],
+  holiday: ['00:00-24:00'],
+  holidayDates: ['2026-12-23'],
+});
+
+test('工作时间表存在 settings.json；保存一次会话模板后逐字还在', () => {
+  const workspace = tempDir();
+  try {
+    const written = writeSchedule(SCHEDULE, { dir: workspace.configDir });
+    assert.equal(written.ok, true);
+    assert.deepEqual(written.schedule, SCHEDULE);
+    const file = settingsFileFor({ dir: workspace.configDir });
+    assert.equal(fs.existsSync(file), true);
+    const before = fs.readFileSync(file, 'utf8');
+
+    saveTemplate({ name: '常用', settings: SESSION }, { dir: workspace.configDir });
+    const after = readSettings({ dir: workspace.configDir }).settings;
+    assert.deepEqual(after.schedule, SCHEDULE, '保存模板不许顺手删掉工作时间表');
+    assert.equal(after.templates.length, 1);
+    assert.notEqual(fs.readFileSync(file, 'utf8'), before, '模板确实写盘了');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('writeSchedule：坏窗口拒绝整次写入，settings.json 一个字节不变', () => {
+  const workspace = tempDir();
+  try {
+    writeSchedule(SCHEDULE, { dir: workspace.configDir });
+    const file = settingsFileFor({ dir: workspace.configDir });
+    const before = fs.readFileSync(file, 'utf8');
+
+    const bad = writeSchedule({ ...SCHEDULE, workday: ['12:00-13:50', '12:00-25:00'] }, { dir: workspace.configDir });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.errors.length, 1);
+    assert.match(bad.error, /工作日第 2 行/);
+    assert.equal(fs.readFileSync(file, 'utf8'), before, '被拒绝时文件不许动');
+    assert.deepEqual(readSettings({ dir: workspace.configDir }).settings.schedule, SCHEDULE);
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('readSchedule：没有表 / 开关关掉 → 不限制；坏表 → 按窗口外', () => {
+  const workspace = tempDir();
+  try {
+    const noFile = readSchedule({ dir: workspace.configDir });
+    assert.equal(noFile.configured, false);
+    assert.equal(noFile.open, true);
+
+    writeSchedule({ ...SCHEDULE, enabled: false }, { dir: workspace.configDir });
+    const disabled = readSchedule({ dir: workspace.configDir });
+    assert.equal(disabled.configured, false, '开关关掉算不限制');
+    assert.equal(disabled.open, true);
+
+    writeSchedule(SCHEDULE, { dir: workspace.configDir });
+    const outside = readSchedule({ dir: workspace.configDir, now: new Date('2026-12-02T15:00:00') });
+    assert.equal(outside.configured, true);
+    assert.equal(outside.open, false);
+    assert.equal(outside.dayType, 'workday');
+    assert.equal(outside.nextBoundary.label, '18:00');
+
+    const inside = readSchedule({ dir: workspace.configDir, now: new Date('2026-12-02T12:30:00') });
+    assert.equal(inside.open, true);
+  } finally {
+    workspace.cleanup();
+  }
+});
+
+test('readSchedule：表被人手改坏 / settings.json 整个读不出来都按窗口外，原因可读', () => {
+  const workspace = tempDir();
+  try {
+    fs.mkdirSync(workspace.configDir, { recursive: true });
+    const file = settingsFileFor({ dir: workspace.configDir });
+    fs.writeFileSync(file, JSON.stringify({ schedule: { ...SCHEDULE, workday: ['12:00-abc'] } }, null, 2), 'utf8');
+    const broken = readSchedule({ dir: workspace.configDir, now: new Date('2026-12-02T15:00:00') });
+    assert.equal(broken.configured, true);
+    assert.equal(broken.open, false, '坏表不许按随时可开兜底');
+    assert.match(broken.error, /工作时间表有错/);
+
+    // 不是对象（手改成字符串）：也算写坏了，不许兜底成「随时可开」。
+    fs.writeFileSync(file, JSON.stringify({ schedule: '12:00-13:50' }, null, 2), 'utf8');
+    const notObject = readSchedule({ dir: workspace.configDir, now: new Date('2026-12-02T15:00:00') });
+    assert.equal(notObject.configured, true);
+    assert.equal(notObject.open, false);
+    assert.match(notObject.error, /要是一个对象/);
+    assert.equal(readSettings({ dir: workspace.configDir }).settings.schedule, '12:00-13:50', '坏内容原样留在盘上');
+
+    fs.writeFileSync(file, '{不是 json', 'utf8');
+    const unreadable = readSchedule({ dir: workspace.configDir, now: new Date('2026-12-02T15:00:00') });
+    assert.equal(unreadable.configured, true);
+    assert.equal(unreadable.open, false);
+    assert.match(unreadable.error, /不是合法 JSON/);
+  } finally {
+    workspace.cleanup();
+  }
+});
+

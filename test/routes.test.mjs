@@ -9,7 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { apply } from '../lib/index.js';
-import { groupConfigs, normalizePath } from '../lib/config-store.mjs';
+import {
+  configFileFor,
+  groupConfigs,
+  normalizePath,
+  readSettings,
+  settingsFileFor,
+} from '../lib/config-store.mjs';
 import { planPaths } from '../lib/plan-store.mjs';
 import {
   fakeHost,
@@ -1192,3 +1198,103 @@ test('/action load-plan：当前计划正在跑时拒绝换计划，plan.md 一�
     context.close();
   }
 });
+
+// ---------- 全局工作时间表（任务 5.1） ----------
+
+const ALL_DAY_SCHEDULE = Object.freeze({
+  enabled: true,
+  workday: ['00:00-24:00'],
+  weekend: ['00:00-24:00'],
+  holiday: ['00:00-24:00'],
+  holidayDates: ['2027-01-01'],
+});
+
+test('/settings：工作时间表原样返回并给一份摘要；doc 为空也能取', async () => {
+  const context = await setup();
+  try {
+    const empty = await request(context.route, '/round-loop/api/settings');
+    assert.equal(empty.status, 200);
+    assert.equal(empty.body.schedule, null);
+    assert.equal(empty.body.scheduleView.configured, false);
+    assert.equal(empty.body.scheduleView.open, true);
+
+    const saved = await request(context.route, '/round-loop/api/action', {
+      action: 'save-schedule',
+      schedule: ALL_DAY_SCHEDULE,
+    });
+    assert.equal(saved.body.ok, true);
+
+    const loaded = await request(context.route, '/round-loop/api/settings');
+    assert.equal(loaded.body.ok, true);
+    assert.deepEqual(loaded.body.schedule, ALL_DAY_SCHEDULE, '原样交给面板编辑');
+    assert.equal(loaded.body.scheduleView.configured, true);
+    assert.equal(loaded.body.scheduleView.open, true);
+    assert.equal(loaded.body.scheduleView.allDay, true);
+  } finally {
+    context.close();
+  }
+});
+
+test('/action save-schedule：空 doc 保存成功，plan.md 与计划配置一个字节不变', async () => {
+  const context = await setup();
+  try {
+    const docBefore = fs.readFileSync(context.docPath);
+    const configFile = configFileFor(context.docPath, { dir: context.workspace.configDir });
+    const configBefore = fs.existsSync(configFile) ? fs.readFileSync(configFile) : null;
+
+    const saved = await request(context.route, '/round-loop/api/action', {
+      action: 'save-schedule',
+      schedule: { ...ALL_DAY_SCHEDULE, weekend: [], holiday: [] },
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.ok, true);
+    assert.match(saved.body.text, /工作时间表已保存/);
+    assert.equal(saved.body.scheduleView.configured, true);
+    assert.equal(fs.readFileSync(context.docPath).equals(docBefore), true, 'plan.md 字节不变');
+    if (configBefore) assert.equal(fs.readFileSync(configFile).equals(configBefore), true, '计划配置不变');
+
+    const stored = readSettings({ dir: context.workspace.configDir }).settings.schedule;
+    assert.deepEqual(stored.weekend, []);
+    assert.deepEqual(stored.workday, ['00:00-24:00']);
+  } finally {
+    context.close();
+  }
+});
+
+test('/action save-schedule：坏窗口拒绝整次保存，指出第几行，settings.json 不变', async () => {
+  const context = await setup();
+  try {
+    await request(context.route, '/round-loop/api/action', { action: 'save-schedule', schedule: ALL_DAY_SCHEDULE });
+    const file = settingsFileFor({ dir: context.workspace.configDir });
+    const before = fs.readFileSync(file, 'utf8');
+
+    const refused = await request(context.route, '/round-loop/api/action', {
+      action: 'save-schedule',
+      schedule: { ...ALL_DAY_SCHEDULE, workday: ['00:00-24:00', '12:00-25:00'] },
+    });
+    assert.equal(refused.status, 200);
+    assert.equal(refused.body.ok, false);
+    assert.match(refused.body.error, /工作日第 2 行/);
+    assert.deepEqual(refused.body.errors.map((entry) => entry.line), [2]);
+    assert.equal(fs.readFileSync(file, 'utf8'), before, '被拒绝时文件不许动');
+  } finally {
+    context.close();
+  }
+});
+
+test('保存会话模板不动工作时间表', async () => {
+  const context = await setup();
+  try {
+    await request(context.route, '/round-loop/api/action', { action: 'save-schedule', schedule: ALL_DAY_SCHEDULE });
+    const template = await request(context.route, '/round-loop/api/action', {
+      action: 'save-template',
+      name: '常用',
+      session: { preset: 'fast', provider: '', model: '', effort: '' },
+    });
+    assert.equal(template.body.ok, true);
+    assert.deepEqual(readSettings({ dir: context.workspace.configDir }).settings.schedule, ALL_DAY_SCHEDULE);
+  } finally {
+    context.close();
+  }
+});
+

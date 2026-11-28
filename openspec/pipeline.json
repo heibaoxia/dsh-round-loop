@@ -50,9 +50,9 @@
       "updatedAt": ""
     },
     {
-      "id": "N3",
+      "id": "N32",
       "kind": "change",
-      "change": "round-loop-stop-after-round",
+      "change": "round-loop-work-schedule",
       "x": null,
       "y": null,
       "deps": [
@@ -64,12 +64,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-28T08:16:25.019Z",
+      "approved": "2026-11-28T11:20:26.398Z",
       "status": "running",
       "note": "",
-      "sessionId": "session-ed7895f6-6a98-47a4-a26c-dac75b13e30f",
+      "sessionId": "session-825de15f-39c7-4135-b30b-4bf95113f7e5",
       "reviveCount": 0,
-      "updatedAt": "2026-11-28T08:16:25.144Z"
+      "updatedAt": "2026-11-28T11:20:26.491Z"
     }
   ]
 }

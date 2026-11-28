@@ -333,3 +333,64 @@ test('等待视图（纯函数）：命令换了旧结论不算数，坏条件�
   assert.equal(none.ok, true);
 });
 
+// ---------- 工作时间窗口（任务 3.1 / 3.2） ----------
+
+/** 一份判好的窗口视图：在窗口内 / 窗口外两种。 */
+function windowView(extra = {}) {
+  return {
+    configured: true,
+    open: false,
+    dayType: 'workday',
+    allDay: false,
+    current: null,
+    nextBoundary: { at: '2026-11-21T18:00:00', label: '18:00', kind: 'open' },
+    error: '',
+    ...extra,
+  };
+}
+
+test('ready 且窗口外 → wait，不写盘、不开轮', () => {
+  const decision = decide(view('ready', { round: 3, window: windowView() }), NOW, DEFAULT_SETTINGS);
+  assert.equal(decision.kind, 'wait');
+  assert.match(decision.why, /窗口外/);
+  assert.match(decision.why, /18:00/);
+  assert.equal(decision.reason, undefined, '窗口外不是停止条件，不带 blocked 原因');
+});
+
+test('ready 且窗口内 → 照旧 open', () => {
+  const decision = decide(view('ready', { round: 3, window: windowView({ open: true }) }), NOW, DEFAULT_SETTINGS);
+  assert.equal(decision.kind, 'open');
+  assert.match(decision.why, /第 4 轮/);
+});
+
+test('没有 window 字段 / 没有配置：照旧 open（老调用方不受影响）', () => {
+  assert.equal(decide(view('ready'), NOW, DEFAULT_SETTINGS).kind, 'open');
+  assert.equal(
+    decide(view('ready', { window: { configured: false, open: false } }), NOW, DEFAULT_SETTINGS).kind,
+    'open',
+    'configured: false 表示不限制，哪怕 open 是假值',
+  );
+});
+
+test('窗口外到了轮数上限 / 连续空转：仍回 block，不因为窗口外拖着', () => {
+  const max = decide(view('ready', { round: 20, window: windowView() }), NOW, { ...DEFAULT_SETTINGS, maxRounds: 20 });
+  assert.equal(max.kind, 'block');
+  assert.equal(max.reason, 'max-rounds');
+
+  const idle = decide(view('ready', { extras: { idle: 2 }, window: windowView() }), NOW, DEFAULT_SETTINGS);
+  assert.equal(idle.kind, 'block');
+  assert.equal(idle.reason, 'idle-rounds');
+});
+
+test('窗口外不影响 blocked / done / running / worked', () => {
+  assert.equal(decide(view('blocked', { window: windowView() }), NOW, DEFAULT_SETTINGS).kind, 'noop');
+  assert.equal(decide(view('done', { window: windowView() }), NOW, DEFAULT_SETTINGS).kind, 'noop');
+  assert.equal(decide(view('running', { window: windowView() }), NOW, DEFAULT_SETTINGS).kind, 'wait');
+  assert.equal(
+    decide(view('worked', { idleMs: 61_000, window: windowView() }), NOW, DEFAULT_SETTINGS).kind,
+    'closing',
+    '窗口结束不打断收尾',
+  );
+});
+
+

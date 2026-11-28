@@ -111,6 +111,24 @@ test('save：正在跑时拒绝，配置文件与文档都不动', async () => {
   });
 });
 
+test('save 传 schedule 被忽略，并说明只能由人在面板里配', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = blockedDoc(workspace);
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+    const before = loadConfig(workspace.configDir, docPath);
+    const result = await tool.execute({
+      action: 'save',
+      doc: docPath,
+      schedule: { enabled: false },
+    });
+    assert.match(result.text, /已保存/);
+    assert.match(result.text, /工作时间表（schedule）只能由人在面板里配置/);
+    const after = loadConfig(workspace.configDir, docPath);
+    assert.equal(after.config.open, before.config.open);
+    assert.equal('schedule' in after.config, false, '计划配置里没有时间表这个字段');
+  });
+});
+
 test('save：文档不合法就拒绝（没有状态块 / check 没过）', async () => {
   await withTool(async ({ tool, workspace }) => {
     const plain = writeDoc(workspace.dir, 'plain.md', '# 计划\n\n没有状态块。\n');

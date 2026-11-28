@@ -7,6 +7,7 @@
 //   1 snapshot   2 busy        3 error           4 message        5 revision
 //   6 dialog     7 pickPath    8 pickCheck       9 pickCopy      10 settingsView
 //   11 settingsError 12 draftEdit 13 sessionEdit 14 confirmDiscard 15 templateId 16 templateName
+//   17 scheduleEdit
 
 import assert from 'node:assert/strict';
 
@@ -27,6 +28,7 @@ export const STATE_ORDER = [
   'confirmDiscard',
   'templateId',
   'templateName',
+  'scheduleEdit',
 ];
 
 export const WORKSPACE = 'F:/docs';
@@ -186,6 +188,7 @@ export const PANEL_DEFAULTS = {
   confirmDiscard: false,
   templateId: '',
   templateName: '',
+  scheduleEdit: null,
 };
 
 export function stateValues(overrides = {}) {
