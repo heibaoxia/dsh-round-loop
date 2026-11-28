@@ -50,9 +50,9 @@
       "updatedAt": ""
     },
     {
-      "id": "round-loop-wait",
+      "id": "N2",
       "kind": "change",
-      "change": "round-loop-wait",
+      "change": "round-loop-panel-checklist",
       "x": null,
       "y": null,
       "deps": [
@@ -62,80 +62,14 @@
       "provider": "packy-deepseek",
       "model": "deepseek-flash",
       "effort": "max",
-      "prompt": "先读 openspec/changes/round-loop-wait/ 下的 proposal.md、design.md、tasks.md，按 tasks 逐条做，做完把复选框勾上。\n\n验收（全过才算完）：\n  cd F:\\project\\dsh\\plugins\\dsh-round-loop\n  node --test test/*.test.mjs\n  openspec validate round-loop-wait --strict\n\n新增测试按 tasks 点名的来：test/wait-probe.test.mjs、test/wait-skip.test.mjs；判定类改动要配纯函数用例。真机那条能做就做并把结论写进 tasks，做不到就如实写「未验证 + 原因」，不要伪造，也不要因此不归档。\n\n全过就归档：openspec archive round-loop-wait -y\n\n纪律：只改本 change 目录与 proposal/design 点名的源码和测试；不要自己 git add / git commit（归档后 Host 统一提交）；不改别的 change 目录、不改 openspec/specs 主规格。",
+      "prompt": "",
       "commit": true,
-      "approved": "2026-11-27T09:18:53.180Z",
-      "status": "done",
-      "note": "对话跑完了，已归档（archive/2026-11-27-round-loop-wait）\n已提交 b2e382e",
-      "sessionId": "session-709375d0-3511-419d-bcf2-64adc57240c2",
-      "reviveCount": 0,
-      "updatedAt": "2026-11-27T09:32:54.212Z"
-    },
-    {
-      "id": "round-loop-open-prefix",
-      "kind": "change",
-      "change": "round-loop-open-prefix",
-      "x": null,
-      "y": null,
-      "deps": [
-        "round-loop-wait"
-      ],
-      "preset": "ptc",
-      "provider": "packy-deepseek",
-      "model": "deepseek-flash",
-      "effort": "max",
-      "prompt": "先读 openspec/changes/round-loop-open-prefix/ 下的 proposal.md、design.md、tasks.md，按 tasks 逐条做，做完把复选框勾上。\n\n验收（全过才算完）：\n  cd F:\\project\\dsh\\plugins\\dsh-round-loop\n  node --test test/*.test.mjs\n  openspec validate round-loop-open-prefix --strict\n\n重点是 test/template.test.mjs 与 test/open-round.test.mjs 里新增的前缀用例：含路径不重复、不含路径自动加、收尾句不加。前缀文案以 round-loop-wait 已定的三档退出码为准。真机那条做不了就如实写「未验证 + 原因」，不要伪造。\n\n全过就归档：openspec archive round-loop-open-prefix -y\n\n纪律：只改本 change 目录与 proposal/design 点名的源码和测试；不要自己 git add / git commit（归档后 Host 统一提交）；不改别的 change 目录、不改 openspec/specs 主规格。",
-      "commit": true,
-      "approved": "2026-11-27T09:32:56.705Z",
-      "status": "done",
-      "note": "对话跑完了，已归档（archive/2026-11-27-round-loop-open-prefix）\n已提交 f4b1181",
-      "sessionId": "session-e7e1b495-9f6e-45b5-be84-12df25ee35ee",
-      "reviveCount": 0,
-      "updatedAt": "2026-11-27T09:37:55.542Z"
-    },
-    {
-      "id": "round-loop-agent-api",
-      "kind": "change",
-      "change": "round-loop-agent-api",
-      "x": null,
-      "y": null,
-      "deps": [
-        "round-loop-open-prefix"
-      ],
-      "preset": "ptc",
-      "provider": "packy-deepseek",
-      "model": "deepseek-flash",
-      "effort": "max",
-      "prompt": "先读 openspec/changes/round-loop-agent-api/ 下的 proposal.md、design.md、tasks.md，按 tasks 逐条做，做完把复选框勾上。\n\n验收（全过才算完）：\n  cd F:\\project\\dsh\\plugins\\dsh-round-loop\n  node --test test/*.test.mjs\n  openspec validate round-loop-agent-api --strict\n\n新增动作 load / save / check 与 status 配置回显，测试按 tasks 点名的 test/tool-save.test.mjs、test/tool-load.test.mjs、test/tool-actions.test.mjs 来。gate 仍然只能人配：传了要忽略并说明；status 不回显 gate 原文。真机那条做不了就如实写「未验证 + 原因」，不要伪造。\n\n全过就归档：openspec archive round-loop-agent-api -y\n\n纪律：只改本 change 目录与 proposal/design 点名的源码和测试；不要自己 git add / git commit（归档后 Host 统一提交）；不改别的 change 目录、不改 openspec/specs 主规格。",
-      "commit": true,
-      "approved": "2026-11-27T09:37:57.675Z",
-      "status": "done",
-      "note": "对话跑完了，已归档（archive/2026-11-27-round-loop-agent-api）\n已提交 95fb569",
-      "sessionId": "session-9aeb4b61-44e8-4900-b9db-adfbd9bab70d",
-      "reviveCount": 0,
-      "updatedAt": "2026-11-27T09:46:41.349Z"
-    },
-    {
-      "id": "round-loop-wait-example",
-      "kind": "change",
-      "change": "round-loop-wait-example",
-      "x": null,
-      "y": null,
-      "deps": [
-        "start"
-      ],
-      "preset": "ptc",
-      "provider": "packy-deepseek",
-      "model": "deepseek-flash",
-      "effort": "max",
-      "prompt": "先读 openspec/changes/round-loop-wait-example/ 下的 proposal.md、design.md、tasks.md，按 tasks 逐条做，做完把复选框勾上。\n\n这个 change 只加「照拄就能跑」的示例与走查：docs/examples/wait-demo.mjs、docs/examples/wait-changes.mjs、docs/wait.md、README 一段、test/wait-example.test.mjs。不改 lib/，不改状态机，不改面板。示例的退出码必须与 round-runner 规格里的三档一模一样，并自己处理 ROUND_STARTED_MS（早于本轮开始的标记不算）。\n\n验收（全过才算完）：\n  cd F:\\project\\dsh\\plugins\\dsh-round-loop\n  node --test test/*.test.mjs\n  openspec validate round-loop-wait-example --strict\n\n归档（这个 change 声明了 skip_specs，必须带参数）：\n  openspec archive round-loop-wait-example -y --skip-specs\n\n纪律：只改本 change 目录与上面点名的文件；不要自己 git add / git commit（归档后 Host 统一提交）；不改别的 change 目录、不改 openspec/specs。",
-      "commit": true,
-      "approved": "2026-11-27T09:54:45.080Z",
+      "approved": "2026-11-28T04:53:14.435Z",
       "status": "running",
       "note": "",
-      "sessionId": "session-8c226e21-f591-4916-b968-335c74055139",
+      "sessionId": "session-7d44305b-074e-4c43-a33f-26a1515c6fbb",
       "reviveCount": 0,
-      "updatedAt": "2026-11-27T09:54:45.163Z"
+      "updatedAt": "2026-11-28T04:53:14.512Z"
     }
   ]
 }

@@ -78,6 +78,15 @@ export function makeSnapshot(overrides = {}) {
     total: 5,
     done: 2,
     remaining: 3,
+    // 新 Host 的清单字段：条目与三个计数同源（2 已勾 / 5 条）。老 Host 用 checklist: undefined 模拟。
+    checklist: [
+      { number: 1, checked: true, text: '写清单' },
+      { number: 2, checked: false, text: '画卡片' },
+      { number: 3, checked: true, text: '跑测试' },
+      { number: 4, checked: false, text: '写 README' },
+      { number: 5, checked: false, text: '看真机' },
+    ],
+    archive: { total: 0, items: [] },
     archivedTotal: 0,
     completedTotal: 2,
     planTotal: 5,

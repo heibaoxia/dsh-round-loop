@@ -66,6 +66,33 @@ function planWith(snapshotOverrides = {}, planOverrides = {}) {
   return makePayload({ plan: makePlan({ snapshot: makeSnapshot(snapshotOverrides), ...planOverrides }) });
 }
 
+// ---------- 清单块的取节点工具 ----------
+
+/** 清单块：带 data-rl-checklist="1" 的那个节点。 */
+function checklistBlock(rendered) {
+  return rendered.nodes.find((node) => node.props?.['data-rl-checklist'] === '1') ?? null;
+}
+
+function checklistRows(rendered) {
+  const block = checklistBlock(rendered);
+  return block ? collect(block, (node) => node.type === 'li') : [];
+}
+
+/** 不在 <details> 里的行：默认可见的那几条。 */
+function visibleRows(rendered) {
+  const block = checklistBlock(rendered);
+  if (!block) return [];
+  const folded = new Set();
+  for (const details of collect(block, (node) => node.type === 'details')) {
+    for (const row of collect(details, (node) => node.type === 'li')) folded.add(row);
+  }
+  return collect(block, (node) => node.type === 'li').filter((row) => !folded.has(row));
+}
+
+const rowTexts = (rows) => rows.map((row) => textOf(row));
+const doneRows = (rendered) => checklistRows(rendered).filter((row) => row.props?.className === 'rl-done');
+const todoRows = (rendered) => checklistRows(rendered).filter((row) => row.props?.className === 'rl-todo');
+
 // ---------- 三态 ----------
 
 test('已加载：第几轮、状态、清单进度、卡住原因都在首屏，主按钮只有「恢复」', async () => {
@@ -379,3 +406,211 @@ test('点「跳过等待」发 skip-wait 并刷新；失败时显示服务端原
   }
 });
 
+
+// ---------- 清单块（任务 2.1–2.5 / 3.1–3.3） ----------
+
+test('清单：已完成在上、待做在下，勾选符与两段顺序都对', async () => {
+  const rendered = await render({
+    snapshot: planWith({
+      checklist: [
+        { number: 1, checked: true, text: '甲已勾' },
+        { number: 2, checked: false, text: '乙待做' },
+        { number: 3, checked: true, text: '丙已勾' },
+        { number: 4, checked: false, text: '丁待做' },
+      ],
+      archive: { total: 2, items: ['归档一', '归档二'] },
+      total: 4,
+      done: 2,
+      remaining: 2,
+      archivedTotal: 2,
+      completedTotal: 4,
+      planTotal: 6,
+    }),
+  });
+  assert.ok(checklistBlock(rendered), '有清单字段就要画清单块');
+
+  // 已完成 = 活跃清单里已勾的（文档顺序）+ 归档倒序（最近的在前）。
+  assert.deepEqual(
+    rowTexts(doneRows(rendered)).map((text) => text.replace('✓', '')),
+    ['甲已勾', '丙已勾', '归档二', '归档一'],
+    '已完成内部顺序',
+  );
+  // 待做按文档顺序列全。
+  assert.deepEqual(
+    rowTexts(todoRows(rendered)).map((text) => text.replace('○', '')),
+    ['乙待做', '丁待做'],
+    '待做内部顺序',
+  );
+  for (const row of doneRows(rendered)) assert.ok(textOf(row).startsWith('✓'), '已完成带勾选符');
+  for (const row of todoRows(rendered)) assert.ok(textOf(row).startsWith('○'), '待做带空心圆');
+
+  const text = String(rendered.text);
+  assert.ok(text.indexOf('甲已勾') < text.indexOf('丙已勾'), '已勾项按文档顺序排');
+  assert.ok(text.indexOf('甲已勾') < text.indexOf('乙待做'), '已完成段整体在待做段之前');
+  assert.ok(text.indexOf('归档二') < text.indexOf('归档一'), '归档按归档顺序倒序接在后面');
+});
+
+test('清单块排在主按钮之后；空段不画，活跃清单为空时给一行说明', async () => {
+  const rendered = await render({ snapshot: planWith() });
+  const block = checklistBlock(rendered);
+  assert.ok(block);
+  const main = mainButtons(rendered)[0];
+  assert.ok(main, 'blocked 有「恢复」主按钮');
+  const nodes = rendered.nodes;
+  assert.ok(nodes.indexOf(main) >= 0 && nodes.indexOf(main) < nodes.indexOf(block), '主按钮节点在清单块之前');
+
+  // 只有待做：不画一个只有标题的「已完成」空段。
+  const onlyTodo = await render({
+    snapshot: planWith({
+      checklist: [{ number: 1, checked: false, text: '只有待做' }],
+      total: 1,
+      done: 0,
+      remaining: 1,
+      archivedTotal: 0,
+      completedTotal: 0,
+      planTotal: 1,
+    }),
+  });
+  assert.ok(onlyTodo.text.includes('只有待做'));
+  assert.equal(onlyTodo.text.includes('已完成'), false, '没有已完成条目就不画完成段');
+
+  // 只有已完成：不画一个只有标题的「待做」空段。
+  const onlyDone = await render({
+    snapshot: planWith({
+      checklist: [{ number: 1, checked: true, text: '只有已完成' }],
+      archive: { total: 0, items: [] },
+      total: 1,
+      done: 1,
+      remaining: 0,
+      archivedTotal: 0,
+      completedTotal: 1,
+      planTotal: 1,
+    }),
+  });
+  assert.ok(onlyDone.text.includes('只有已完成'));
+  assert.equal(onlyDone.text.includes('待做'), false, '没有待做条目就不画待做段');
+
+  // 活跃清单整体为空：一行说明，不画两个空段。
+  const empty = await render({
+    snapshot: planWith({
+      checklist: [],
+      archive: { total: 0, items: [] },
+      total: 0,
+      done: 0,
+      remaining: 0,
+      archivedTotal: 0,
+      completedTotal: 0,
+      planTotal: 0,
+    }),
+  });
+  assert.ok(empty.text.includes('活跃清单是空的'), '空清单要有一行说明');
+  assert.equal(empty.text.includes('已完成'), false);
+  assert.equal(empty.text.includes('待做'), false);
+});
+
+test('已完成超过 5 条：默认只画最近 5 条，入口带总数，展开后 12 条全在，待做不折叠', async () => {
+  // 归档 1 最旧、12 最新；已完成按倒序 = 12 → 1。
+  const archived = Array.from({ length: 12 }, (_, index) => '归档' + (index + 1));
+  const rendered = await render({
+    snapshot: planWith({
+      checklist: [{ number: 1, checked: false, text: '还差一件' }],
+      archive: { total: archived.length, items: archived },
+      total: 1,
+      done: 0,
+      remaining: 1,
+      archivedTotal: 12,
+      completedTotal: 12,
+      planTotal: 13,
+    }),
+  });
+
+  assert.equal(doneRows(rendered).length, 12, '全部 12 条都在树里（展开后可见）');
+  assert.deepEqual(
+    rowTexts(visibleRows(rendered).filter((row) => row.props?.className === 'rl-done')).map((text) => text.replace('✓', '')),
+    ['归档12', '归档11', '归档10', '归档9', '归档8'],
+    '默认只画最近 5 条',
+  );
+  assert.equal(
+    visibleRows(rendered).filter((row) => row.props?.className === 'rl-done').length,
+    5,
+    '默认子项数为 5',
+  );
+
+  const details = collect(checklistBlock(rendered), (node) => node.type === 'details');
+  assert.equal(details.length, 1, '折叠入口是一个 <details>');
+  assert.ok(textOf(details[0]).includes('展开全部（共 12 条）'), '入口要同时写动作与总数');
+
+  const todo = todoRows(rendered);
+  assert.equal(todo.length, 1, '待做段不折叠');
+  assert.equal(rowTexts(todo)[0], '○还差一件');
+});
+
+test('清单只读：没有勾选框与输入框，点行不发请求', async () => {
+  const stub = stubFetch({ ok: true });
+  try {
+    const rendered = await render({ snapshot: planWith() });
+    const block = checklistBlock(rendered);
+    assert.ok(block);
+    const controls = collect(block, (node) => ['input', 'select', 'textarea', 'button'].includes(node.type));
+    assert.equal(controls.length, 0, '清单块里不许出现可编辑 / 可提交控件');
+    for (const row of checklistRows(rendered)) {
+      assert.equal(row.props?.onClick, undefined, '点行不挂处理器');
+      assert.equal(row.props?.contentEditable, undefined, '行不可编辑');
+    }
+    assert.equal(stub.calls.length, 0, '渲染清单不发任何请求');
+  } finally {
+    stub.restore();
+  }
+});
+
+test('老 Host 没有 checklist / archive：退回只画徽标', async () => {
+  const rendered = await render({ snapshot: planWith({ checklist: undefined, archive: undefined }) });
+  assert.equal(checklistBlock(rendered), null, '没有清单字段就不画清单块');
+  assert.match(rendered.text, /清单 2\/5，剩 3/, '徽标照旧');
+  assert.equal(doneRows(rendered).length, 0);
+});
+
+test('清单内联 <style>：落定 keyframes 不超过 1 秒，两段 className 各自正确', async () => {
+  const rendered = await render({ snapshot: planWith() });
+  const styles = collect(checklistBlock(rendered), (node) => node.type === 'style');
+  assert.equal(styles.length, 1, '清单块自带一段 <style>');
+  const css = textOf(styles[0]);
+  assert.match(css, /@keyframes\s+rl-settle/);
+  const durations = [...css.matchAll(/(\d*\.?\d+)s\b/g)].map((match) => Number(match[1]));
+  assert.ok(durations.length > 0, '要写动画时长');
+  assert.ok(
+    durations.every((value) => value > 0 && value <= 1),
+    '落定动效不超过 1 秒：' + durations.join(', '),
+  );
+  for (const row of doneRows(rendered)) assert.equal(row.props?.className, 'rl-done');
+  for (const row of todoRows(rendered)) assert.equal(row.props?.className, 'rl-todo');
+});
+
+test('prefers-reduced-motion: reduce 下不播动效，仍靠勾选符与删除线区分', async () => {
+  const rendered = await render({ snapshot: planWith() });
+  const css = textOf(collect(checklistBlock(rendered), (node) => node.type === 'style')[0]);
+  assert.match(css, /@media\s*\(prefers-reduced-motion:\s*reduce\)/, '要有这条 media query');
+  const reduced = css.slice(css.search(/@media/));
+  assert.match(reduced, /animation:\s*none/, '减少动态效果时把动画关掉');
+
+  for (const row of doneRows(rendered)) {
+    assert.equal(row.props?.style?.textDecoration, 'line-through', '已完成仍靠删除线区分');
+    assert.ok(textOf(row).startsWith('✓'));
+  }
+  for (const row of todoRows(rendered)) {
+    assert.notEqual(row.props?.style?.textDecoration, 'line-through');
+    assert.ok(textOf(row).startsWith('○'));
+  }
+});
+
+test('同一份快照连渲染两次：已完成行 className 一致（DOM 复用、不重放）', async () => {
+  const snapshot = planWith();
+  const first = await render({ snapshot });
+  const second = await render({ snapshot });
+  assert.deepEqual(
+    checklistRows(second).map((row) => row.props?.className),
+    checklistRows(first).map((row) => row.props?.className),
+    'className 不变，React 复用节点，落定动效不会重播',
+  );
+  assert.deepEqual(rowTexts(checklistRows(second)), rowTexts(checklistRows(first)));
+});

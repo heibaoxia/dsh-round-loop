@@ -52,6 +52,24 @@ test('worked 还不够安静 → wait', () => {
   assert.equal(decide(view('worked', { idleMs: 10_000 }), NOW, DEFAULT_SETTINGS).kind, 'wait');
 });
 
+test('worked 刚写完、清单还没落盘：先 wait，不判假完成', () => {
+  // 事故复现：state 已是 worked，但「派发」条目 2.9 秒后才写；
+  // 这段时间文档刚改过、会话还在跑，不能把中间态当终态。
+  const decision = decide(
+    view('worked', {
+      idleMs: 700,
+      progressBaseline: '4/10',
+      completedTotal: 4,
+      planTotal: 10,
+      total: 6,
+    }),
+    NOW,
+    DEFAULT_SETTINGS,
+  );
+  assert.equal(decision.kind, 'wait');
+  assert.equal(decision.reason, undefined);
+});
+
 test('closing 安静够了 → judge', () => {
   assert.equal(decide(view('closing', { idleMs: 60_000 }), NOW, DEFAULT_SETTINGS).kind, 'judge');
 });

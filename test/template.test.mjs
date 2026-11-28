@@ -55,7 +55,7 @@ test('缺模板时给出原因码', () => {
 
 const DOC = process.platform === 'win32' ? 'F:\\docs\\round-loop\\plan.md' : '/docs/round-loop/plan.md';
 
-test('不含路径：自动补上「读哪份文档」两行，约定三条与分隔线跟在后面', () => {
+test('不含路径：自动补上「读哪份文档」两行，约定四条与分隔线跟在后面', () => {
   const rendered = '只做一件事：把 {{doc}} 之外的部分写清楚。';
   const prefix = openingPrefix(DOC, { rendered });
   const lines = prefix.split('\n');
@@ -66,8 +66,10 @@ test('不含路径：自动补上「读哪份文档」两行，约定三条与�
   assert.match(prefix, /0 = 外部条件已经满足/);
   assert.match(prefix, /1 = 还没满足，继续等/);
   assert.match(prefix, /其他值.*条件坏了/);
-  // 另外两条：不写 wait 就是不等；结束回合后不要轮询。
+  // 另外三条：不写 wait 就是不等；清单/记录写完最后写 worked；结束回合后不要轮询。
   assert.match(prefix, /不写 wait 就是不等待外部事件/);
+  assert.match(prefix, /先把清单和轮次记录写完/);
+  assert.match(prefix, /worked 是这一轮最后一次写文档/);
   assert.match(prefix, /不要自己轮询外部状态/);
   assert.ok(prefix.trimEnd().endsWith(OPENING_PREFIX_SEPARATOR), '末尾是分隔线：' + prefix);
   assert.ok(prefix.endsWith('\n'), '前缀以换行结尾，正文才接在新一行');

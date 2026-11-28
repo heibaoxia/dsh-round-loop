@@ -223,6 +223,8 @@ test('check：疑似清单行列出来，通过时退出码 0', async () => {
     const before = fileFootprint(docPath);
     const result = await tool.execute({ action: 'check', doc: docPath });
     assert.match(result.text, /通过（退出码 0）/);
+    assert.match(result.text, /状态：blocked/);
+    assert.match(result.text, /ticker 不会自己继续/);
     assert.match(result.text, /疑似清单：/);
     assert.match(result.text, /活跃清单 0\/1/);
     assert.deepEqual(fileFootprint(docPath), before);
