@@ -73,8 +73,15 @@ export function setMtime(filePath, epochMs) {
 }
 
 export function makeReadOnly(filePath) {
+  // POSIX 上只读文件照样能被 rename 覆盖，要连目录一起锁，临时文件才落不了地。
+  const directory = path.dirname(filePath);
+  const lockDirectory = process.platform !== 'win32';
+  if (lockDirectory) fs.chmodSync(directory, 0o555);
   fs.chmodSync(filePath, 0o444);
-  return () => fs.chmodSync(filePath, 0o666);
+  return () => {
+    if (lockDirectory) fs.chmodSync(directory, 0o755);
+    fs.chmodSync(filePath, 0o666);
+  };
 }
 
 export function fakeController(options = {}) {

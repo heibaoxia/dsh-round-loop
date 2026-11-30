@@ -1,0 +1,2 @@
+# CRLF 是测试夹具本身的内容，跟检出机器的 core.autocrlf 无关。
+test/fixtures/crlf.md text eol=crlf
