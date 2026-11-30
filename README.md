@@ -25,9 +25,23 @@ CI 也能调。下面先讲怎么装、怎么跑，再讲命令行与文档格�
 只依赖 Node.js >= 20（ESM，无第三方依赖，无构建步骤）。没有依赖要装，**不用 `npm install`**。
 
 插件是一个 DSH bundle（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，`dsh.plugin: true`）。
-两种装法，效果一样。
+三种装法，效果一样。
 
-**从源码装**：
+**从 GitHub 地址装**（推荐，不用克隆）：
+
+桌面端：侧栏「插件」→「添加插件」，粘贴：
+
+```
+https://github.com/heibaoxia/dsh-round-loop
+```
+
+Web / CLI：
+
+```
+dsh plugin --profile web add github:heibaoxia/dsh-round-loop
+```
+
+**从本地源码装**：
 
 ```powershell
 git clone https://github.com/heibaoxia/dsh-round-loop.git
@@ -43,7 +57,7 @@ plugin_manager install_bundle target = "<克隆下来的目录>"
 plugin_manager install_bundle target = "dsh-round-loop"
 ```
 
-装完确认：
+装完重启 DSH（桌面端重启应用，CLI 重跑 `dsh web`），再刷新页面，确认：
 
 ```
 plugin_manager list_plugins                 # 看 "轮次循环" 那一行，确认已启用
