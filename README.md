@@ -25,10 +25,27 @@ CI 也能调。下面先讲怎么装、怎么跑，再讲命令行与文档格�
 只依赖 Node.js >= 20（ESM，无第三方依赖，无构建步骤）。没有依赖要装，**不用 `npm install`**。
 
 插件是一个 DSH bundle（`package.json` 的 `dsh.bundle.patch` 指向 `cordis.patch.yml`，`dsh.plugin: true`）。
-用插件管理器从本地目录装：
+两种装法，效果一样。
+
+**从源码装**：
+
+```powershell
+git clone https://github.com/heibaoxia/dsh-round-loop.git
+```
 
 ```
-plugin_manager install_bundle target = "F:\project\dsh\plugins\dsh-round-loop"
+plugin_manager install_bundle target = "<克隆下来的目录>"
+```
+
+**从 npm 装**（包发到 npm 之后）：
+
+```
+plugin_manager install_bundle target = "dsh-round-loop"
+```
+
+装完确认：
+
+```
 plugin_manager list_plugins                 # 看 "轮次循环" 那一行，确认已启用
 ```
 
@@ -880,12 +897,12 @@ node test/manual/real-doc-regression.mjs D:\path\to\plan.md
 
 ## 真实文档上手
 
-`F:\project\agent-forge\project-docs\engineering\code-health-plan.md`（1518 行）是一份真实的大文档，
+下面这份 `<文档路径>`（1518 行）是一份真实的大文档，
 但**它通篇没有 `- [ ]` / `- [x]` 行**（77 个历史版本都没有过）。按规范，`adopt` 对它的回答是：
 
 ```powershell
 $tmp = Join-Path $env:TEMP 'code-health-plan.adopt.md'
-Copy-Item F:\project\agent-forge\project-docs\engineering\code-health-plan.md $tmp
+Copy-Item <文档路径> $tmp
 node bin/round-loop.mjs adopt $tmp --dry-run
 # 退出码 3，stderr：需要人给一份清单：原文里一条 - [ ] / - [x] 都没有，adopt 不会自己编一份「你做过什么」
 ```
@@ -898,7 +915,7 @@ node bin/round-loop.mjs adopt $tmp --dry-run
 ```powershell
 # 清单从文件来：一行一项，[x] / [ ] 前缀可带可不带
 $tmp = Join-Path $env:TEMP 'code-health-plan.adopt.md'
-Copy-Item F:\project\agent-forge\project-docs\engineering\code-health-plan.md $tmp
+Copy-Item <文档路径> $tmp
 @'
 [x] 建 package.json
 - [x] 写 bin/round-loop.mjs 骨架
