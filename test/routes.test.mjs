@@ -185,6 +185,43 @@ test('/action stop 对跑着的计划：只排本轮结束后停，快照发 sto
   }
 });
 
+test('/action stop 带 force：立刻写 blocked(human-force-stop)，快照没有排停、没有会话', async () => {
+  const context = await setup();
+  try {
+    const runningPath = makeDoc(context.workspace.dir, 'forced.md', {
+      state: 'running',
+      round: 2,
+      items: ['- [ ] 一'],
+    });
+    stampState(runningPath, (model) => {
+      model.state = 'running';
+      model.round = 2;
+      model.owner = 'test-host';
+      model.session = 'session-live';
+    });
+    saveConfig(context.workspace.configDir, runningPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+
+    const req = fakeReq({
+      url: '/round-loop/api/action',
+      method: 'POST',
+      body: { action: 'stop', doc: runningPath, force: true },
+    });
+    const res = fakeRes();
+    context.route.handler(req, res);
+    assert.equal(await waitFor(() => res.ended), true);
+    const payload = res.json();
+    assert.equal(payload.ok, true, payload.text);
+    assert.equal(payload.snapshot.state, 'blocked');
+    assert.equal(payload.snapshot.reason, 'human-force-stop');
+    assert.equal(payload.snapshot.stopAfter, false, '强制停不排停');
+    assert.ok(!payload.snapshot.session, '快照里没有会话');
+    assert.equal(payload.snapshot.round, 3, '面板要说清被放弃的是第 3 轮');
+    assert.equal(payload.snapshot.reasonText, '人强制停止');
+  } finally {
+    context.close();
+  }
+});
+
 test('/action skip-wait：清掉这一轮的 wait；已经不在等时只回说明、不写盘', async () => {
   const context = await setup();
   try {

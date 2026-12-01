@@ -18,13 +18,13 @@
   ],
   "supervisor": {
     "enabled": false,
-    "sessionId": "",
+    "sessionId": "session-bb4928ac-4120-4af9-a206-197a39991eb0",
     "preset": "",
     "provider": "",
     "model": "",
     "effort": "",
-    "lastAt": "",
-    "lastNote": "",
+    "lastAt": "2026-12-01T08:31:39.745Z",
+    "lastNote": "上一格归档了，下一格没启动",
     "lastError": "",
     "pending": []
   },
@@ -50,9 +50,9 @@
       "updatedAt": ""
     },
     {
-      "id": "N32",
+      "id": "N3",
       "kind": "change",
-      "change": "round-loop-work-schedule",
+      "change": "round-loop-force-stop",
       "x": null,
       "y": null,
       "deps": [
@@ -64,12 +64,12 @@
       "effort": "max",
       "prompt": "",
       "commit": true,
-      "approved": "2026-11-28T11:20:26.398Z",
+      "approved": "2026-12-01T08:32:23.213Z",
       "status": "running",
       "note": "",
-      "sessionId": "session-825de15f-39c7-4135-b30b-4bf95113f7e5",
+      "sessionId": "session-ba237b08-dce5-4f6e-a8f6-e0e146f45c1d",
       "reviveCount": 0,
-      "updatedAt": "2026-11-28T11:20:26.491Z"
+      "updatedAt": "2026-12-01T08:32:23.316Z"
     }
   ]
 }

@@ -46,6 +46,25 @@ test('stop：跑着的时候只排本轮结束后停，不写 blocked、不动�
   });
 });
 
+test('stop 带 force：立刻写 blocked(human-force-stop)，会话与清单都不动', async () => {
+  await withTool(async ({ tool, workspace }) => {
+    const docPath = runningDoc(workspace);
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+    const before = inspect(docPath);
+
+    const result = await tool.execute({ action: 'stop', doc: docPath, force: true });
+    assert.match(result.text, /第 3 轮/);
+    assert.match(result.text, /强制停住了/);
+
+    const after = inspect(docPath);
+    assert.equal(after.state, 'blocked');
+    assert.equal(after.block.reason, 'human-force-stop');
+    assert.ok(!after.block.session, '会话绑定要清掉');
+    assert.equal(after.block.extras.stopAfter, undefined, '不带 force 才排停');
+    assert.equal(after.hash, before.hash, '清单一字不改');
+  });
+});
+
 test('stop：ready 时立刻写 blocked(human-stop)，resume 能接着跑', async () => {
   await withTool(async ({ tool, workspace }) => {
     const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 2, items: ['- [ ] 一', '- [ ] 二'] });

@@ -232,6 +232,64 @@ test('ready / blocked / done 不显示「停」的说明行', async () => {
   }
 });
 
+// ---------- 「强制停」= 放弃这一轮 ----------
+
+test('跑着三态有「强制停」次要入口；其它状态没有，主按钮仍只有一个', async () => {
+  for (const state of ['running', 'worked', 'closing']) {
+    const rendered = await render({ snapshot: planWith({ state, reason: null, reasonText: '', next: '' }) });
+    const entry = rendered.nodes.find((node) => node.props?.['data-rl-force-stop'] === '1');
+    assert.ok(entry, state + ' 要有强制停入口');
+    assert.ok(rendered.text.includes('这一轮不等收尾'), '入口旁边要说明它不等收尾');
+    const main = mainButtons(rendered);
+    assert.equal(main.length, 1, state + ' 主按钮仍只有一个');
+    assert.notEqual(entry.props.style, main[0].props.style, '强制停不占主按钮位');
+  }
+  for (const state of ['ready', 'blocked', 'done']) {
+    const rendered = await render({ snapshot: planWith({ state }) });
+    const entry = rendered.nodes.find((node) => node.props?.['data-rl-force-stop'] === '1');
+    assert.equal(entry, undefined, state + ' 不该有强制停');
+  }
+});
+
+test('点「强制停」先展开确认：取消不发请求，确认后请求带 force: true 并显示结果', async () => {
+  const client = await loadPanel();
+  const stub = stubFetch({ ok: true, text: '第 3 轮：强制停住了——这一轮被放弃。' });
+  try {
+    const panel = createLivePanel(client, {
+      snapshot: planWith({ state: 'running', reason: null, reasonText: '', next: '' }),
+    });
+
+    const opened = await panel.click('强制停');
+    assert.ok(
+      opened.text.includes('这一轮不等收尾，已勾项不会归档，会话不会被停掉'),
+      '确认行要写清三件事',
+    );
+    assert.equal(actionCalls(stub.calls).length, 0, '只点开确认不发请求');
+
+    const cancelled = await panel.click('取消');
+    assert.equal(actionCalls(stub.calls).length, 0, '取消一个请求都不发');
+    assert.equal(cancelled.text.includes('确认强制停'), false, '取消后确认行收起');
+
+    await panel.click('强制停');
+    const confirmed = await panel.click('确认强制停');
+    const calls = actionCalls(stub.calls);
+    assert.equal(calls.length, 1, '确认只发一条请求');
+    assert.deepEqual(calls[0].body, { action: 'stop', doc: PLAN_PATH, force: true });
+    assert.ok(confirmed.text.includes('强制停住了'), '把服务端原文显示出来');
+  } finally {
+    stub.restore();
+  }
+});
+
+test('面板没有「取消这一轮」「打断」这类入口', async () => {
+  const rendered = await render({ snapshot: planWith({ state: 'running' }) });
+  const labels = rendered.buttons.map((entry) => textOf(entry.children));
+  for (const banned of ['取消这一轮', '打断', '取消本轮', '停止会话']) {
+    assert.equal(labels.some((label) => label.includes(banned)), false, '不许出现入口：' + banned);
+  }
+  assert.equal(mainButtons(rendered).length, 1, '主按钮仍只有一个');
+});
+
 // ---------- 当前轮对照 ----------
 
 test('运行中：监控窗口同时给出文档阶段、会话阶段和对齐结果', async () => {

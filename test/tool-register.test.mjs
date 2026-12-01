@@ -80,8 +80,12 @@ test('format 的参数：doc + items[{text, checked}] + dryRun', async () => {
       assert.match(properties.action.description, new RegExp(action));
     }
     assert.equal(properties.workspace.type, 'string');
-    // stop 只有一种停法：没有 cancel 这条路（BREAKING，round-loop-stop-after-round）。
+    // stop 有两种停法（软停 / force），但仍没有 cancel 这条路：两种都只是不再等这一轮。
     assert.equal('cancel' in properties, false);
+    assert.equal(properties.force.type, 'boolean');
+    assert.match(properties.force.description, /软停/);
+    assert.match(properties.force.description, /强制停/);
+    assert.match(properties.action.description, /force/);
   } finally {
     dispose();
     workspace.cleanup();

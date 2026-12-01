@@ -64,6 +64,36 @@ test('开场句：建会话、渲染变量、发消息的顺序都对', async ()
   }
 });
 
+test('绑定会话时文档已经被改写：不发开场句，文档保持被改后的样子', async () => {
+  const workspace = tempDir();
+  try {
+    const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 0, items: ['- [ ] 一'] });
+    saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
+    // create 延迟：模拟会话刚建好、人正好点了「强制停」。
+    const { runner, calls } = makeRunner({ configDir: workspace.configDir, controller: { createDelay: 120 } });
+
+    const ticking = runner.tickOne(docPath);
+    for (let index = 0; index < 200 && calls.create.length === 0; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    assert.equal(calls.create.length, 1, '会话已经建出来');
+    stampState(docPath, (model) => {
+      model.state = 'blocked';
+      model.reason = 'human-force-stop';
+    });
+
+    const result = await ticking;
+    assert.equal(result.action, 'cas-lost', JSON.stringify(result));
+    assert.equal(calls.prompt.length, 0, '绑定失败就不许发开场句');
+    const after = inspect(docPath);
+    assert.equal(after.state, 'blocked', '文档保持 blocked，下一拍不会开这一轮');
+    assert.equal(after.block.reason, 'human-force-stop');
+    assert.equal(after.block.session, null, '会话 id 没写进文档');
+  } finally {
+    workspace.cleanup();
+  }
+});
+
 test('开场句：工作区拿不到就不开对话，状态落 blocked', async () => {
   const workspace = tempDir();
   try {

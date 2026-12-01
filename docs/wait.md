@@ -236,6 +236,8 @@ Remove-Item Env:\ROUND_STARTED_MS -ErrorAction Ignore
 
 > 一个要知道的地方：`openspec archive` 主要是把 change 目录**改名**搬进 `archive/`，改名通常不会刷新目录的 mtime。所以如果某个 change 归档前长时间没被动过，它的归档目录 mtime 可能还停在老时间，这条命令会一直判「还在等」。示例照 round-runner 的规格只看 mtime；真遇到这种情况，换一个「归档那一刻自己的信号」（例如归档后写一个标记文件，或改用目录的 ctime）。
 
+完整的「每轮自己提案 → 排图 → 开跑 → 等归档」模板见 [`openspec-pipeline-loop.md`](openspec-pipeline-loop.md)。
+
 ## 跑不通时先看这几条
 
 | 看到的 | 多半是 |
