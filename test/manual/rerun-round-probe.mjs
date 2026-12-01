@@ -1,5 +1,5 @@
 // 手动探针：会话被归档（宿主找不到）+ 已排软停 + 重启换了 pid 之后，
-// 「强制停 → 恢复」能不能用新会话重跑同一轮。
+// 「强制停止 → 重跑这一轮」能不能用新会话重跑同一轮。
 // 用法：node test/manual/rerun-round-probe.mjs
 
 import assert from 'node:assert/strict';
@@ -39,7 +39,7 @@ try {
   assert.equal(snap.monitor.alignment.code, 'mismatch');
   assert.equal(snap.stopAfter, true);
   assert.equal(calls.prompt.length, 0, 'running 期间不发任何消息');
-  console.log('PASS 重启后：running + 未对齐 + 已排软停，面板会给出「重跑这一轮」');
+  console.log('PASS 重启后：running + 未对齐 + 已排软停，面板会提示先「强制停止」');
 
   const stopped = await runner.stop(docPath, { force: true });
   assert.equal(stopped.ok, true, stopped.text);
@@ -48,7 +48,7 @@ try {
   assert.equal(snap.reason, 'human-force-stop');
   assert.equal(snap.session, null);
   assert.equal(snap.stopAfter, false);
-  console.log('PASS 强制停：blocked(human-force-stop)，绑定与软停清掉，主按钮会叫「重跑这一轮」');
+  console.log('PASS 强制停止：blocked(human-force-stop)，绑定与软停清掉，面板的「重跑这一轮」会亮');
 
   const resumed = await runner.resume(docPath);
   assert.equal(resumed.ok, true, resumed.text);
@@ -63,8 +63,8 @@ try {
   assert.equal(after.block.extras.active, '1');
   assert.equal(calls.prompt.length, 1, '用新会话发出开场句');
   assert.match(calls.prompt[0].content[0].text, /第 1 轮开始/);
-  console.log('PASS 恢复：下一拍 opened 第 1 轮，新会话、新 owner，开场句正常');
-  console.log('\n结论：强制停 → 恢复（面板上的「重跑这一轮」）= 同一轮用新会话重跑。');
+  console.log('PASS 重跑：下一拍 opened 第 1 轮，新会话、新 owner，开场句正常');
+  console.log('\n结论：强制停止 → 重跑这一轮 = 同一轮用新会话重跑。');
 } finally {
   workspace.cleanup();
 }

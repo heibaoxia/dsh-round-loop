@@ -23,7 +23,7 @@ import {
 const PLAN_PATH = 'F:/docs/round-loop/plan.md';
 const BACKUP = 'F:/docs/round-loop/archive/2026-11-26T07-00-00-000Z-plan.md';
 
-const MAIN_LABELS = ['开始', '停', '恢复'];
+const ACTION_LABELS = ['下一轮停止', '强制停止', '重跑这一轮'];
 
 let plugin = null;
 async function loadPanel() {
@@ -38,9 +38,19 @@ async function render(overrides = {}) {
   return renderPanel(await loadPanel(), overrides);
 }
 
-/** 主按钮位：只有这三个字之一算「主按钮」。 */
-function mainButtons(rendered) {
-  return rendered.buttons.filter((entry) => MAIN_LABELS.includes(textOf(entry.children).trim()));
+/** 按可见文字找一个按钮（面板上的动作按钮文字是固定的）。 */
+function buttonOf(rendered, label) {
+  return rendered.buttons.find((entry) => textOf(entry.children).trim() === label);
+}
+
+/** 三个动作按钮，按固定顺序返回存在的那些。 */
+function actionButtons(rendered) {
+  return ACTION_LABELS.map((label) => buttonOf(rendered, label)).filter(Boolean);
+}
+
+/** 这个按钮现在能不能点。 */
+function enabledOf(rendered, label) {
+  return buttonOf(rendered, label)?.props?.disabled === false;
 }
 
 /** 对照卡里的三行：标签 → 值。 */
@@ -95,19 +105,24 @@ const todoRows = (rendered) => checklistRows(rendered).filter((row) => row.props
 
 // ---------- 三态 ----------
 
-test('已加载：第几轮、状态、清单进度、卡住原因都在首屏，主按钮只有「恢复」', async () => {
+test('已加载：第几轮、状态、清单进度、卡住原因都在首屏，停住时只有「重跑这一轮」可点', async () => {
   const rendered = await render({ snapshot: planWith() });
   assert.match(rendered.text, /第 2 轮/);
   assert.match(rendered.text, /停住了/);
   assert.match(rendered.text, /清单 2\/5，剩 3/);
   assert.match(rendered.text, /卡住原因：人叫停/);
-  assert.match(rendered.text, /点「恢复」接着跑。/);
+  assert.match(rendered.text, /点「重跑这一轮」接着跑。/);
   assert.match(rendered.text, /Docs/, '钉住行要有工作区名');
   assert.match(rendered.text, new RegExp(PLAN_PATH.replace(/\//g, '\\/')), '监控窗口要写出计划路径');
 
-  const main = mainButtons(rendered);
-  assert.equal(main.length, 1, '同一时刻只许有一个主按钮');
-  assert.equal(textOf(main[0].children).trim(), '恢复');
+  assert.deepEqual(
+    actionButtons(rendered).map((entry) => textOf(entry.children).trim()),
+    ACTION_LABELS,
+    '停住时三个动作都在',
+  );
+  assert.equal(enabledOf(rendered, '下一轮停止'), false);
+  assert.equal(enabledOf(rendered, '强制停止'), false);
+  assert.equal(enabledOf(rendered, '重跑这一轮'), true, '停住时重跑可点');
 });
 
 test('空：还没有加载进文档，只给选择文档入口，没有主按钮', async () => {
@@ -132,7 +147,11 @@ test('空：还没有加载进文档，只给选择文档入口，没有主按�
   });
   assert.match(rendered.text, /还没有加载进文档/);
   assert.ok(rendered.buttons.some((entry) => textOf(entry.children).includes('选择文档')));
-  assert.equal(mainButtons(rendered).length, 0, '空状态没有主按钮');
+  assert.equal(
+    rendered.nodes.some((node) => node.props?.['data-rl-actions'] === '1'),
+    false,
+    '空状态没有动作行',
+  );
   assert.equal(rendered.text.includes('当前轮对照'), false);
 });
 
@@ -166,92 +185,108 @@ test('读不了：给出原因与最近一份备份路径，不显示主按钮',
   assert.match(rendered.text, /缺少小节 ## 清单/);
   assert.ok(rendered.text.includes(BACKUP), '要写出最近一份备份的路径');
   assert.equal(rendered.text.split(BACKUP).length - 1, 1, '备份路径只出现一次，别重复');
-  assert.equal(mainButtons(rendered).length, 0, '读不了时不显示主按钮');
+  assert.equal(
+    rendered.nodes.some((node) => node.props?.['data-rl-actions'] === '1'),
+    false,
+    '读不了时不显示动作行',
+  );
   assert.ok(rendered.buttons.some((entry) => textOf(entry.children).includes('选择文档')));
 });
 
-// ---------- 主按钮按状态只出现一个 ----------
+// ---------- 三个动作同一档 ----------
 
-test('每个状态只出现一个主按钮：ready 开始 / 跑着停 / blocked 恢复 / done 没有', async () => {
-  const cases = [
-    { state: 'ready', label: '开始' },
-    { state: 'running', label: '停' },
-    { state: 'worked', label: '停' },
-    { state: 'closing', label: '停' },
-    { state: 'blocked', label: '恢复' },
-    { state: 'done', label: null },
-  ];
-  for (const entry of cases) {
-    const rendered = await render({ snapshot: planWith({ state: entry.state }) });
-    const main = mainButtons(rendered);
-    if (entry.label === null) {
-      assert.equal(main.length, 0, 'done 不该有主按钮');
-      assert.match(rendered.text, /这一份做完了，不再开对话。/);
-      continue;
-    }
-    assert.equal(main.length, 1, entry.state + ' 只该有一个主按钮');
-    assert.equal(textOf(main[0].children).trim(), entry.label, entry.state + ' 的主按钮是 ' + entry.label);
-    // 另外两个不该以禁用形态摊在界面上。
-    for (const other of MAIN_LABELS.filter((label) => label !== entry.label)) {
-      assert.equal(
-        rendered.buttons.some((button) => textOf(button.children).trim() === other),
-        false,
-        entry.state + ' 不该同时出现「' + other + '」',
-      );
-    }
+test('动作行：ready 只有开始；跑着三态三个按钮、停两个可用；停住只有重跑可用；done 没有', async () => {
+  const ready = await render({ snapshot: planWith({ state: 'ready' }) });
+  assert.ok(buttonOf(ready, '开始'), 'ready 要有开始');
+  for (const label of ACTION_LABELS) assert.equal(buttonOf(ready, label), undefined, 'ready 不出现动作行：' + label);
+
+  for (const state of ['running', 'worked', 'closing']) {
+    const rendered = await render({ snapshot: planWith({ state, stopAfter: false }) });
+    assert.deepEqual(
+      actionButtons(rendered).map((entry) => textOf(entry.children).trim()),
+      ACTION_LABELS,
+      state + ' 三个动作都要在：' + ACTION_LABELS.join(' / '),
+    );
+    assert.equal(enabledOf(rendered, '下一轮停止'), true, state + ' 下一轮停止可点');
+    assert.equal(enabledOf(rendered, '强制停止'), true, state + ' 强制停止可点');
+    assert.equal(enabledOf(rendered, '重跑这一轮'), false, state + ' 还在跑，重跑必须禁用');
   }
+
+  const blocked = await render({ snapshot: planWith({ state: 'blocked' }) });
+  assert.deepEqual(
+    actionButtons(blocked).map((entry) => textOf(entry.children).trim()),
+    ACTION_LABELS,
+    '停住时三个动作也要在',
+  );
+  assert.equal(enabledOf(blocked, '下一轮停止'), false, '停住时下一轮停止不可点');
+  assert.equal(enabledOf(blocked, '强制停止'), false, '停住时强制停止不可点');
+  assert.equal(enabledOf(blocked, '重跑这一轮'), true, '停住且会话没在跑，重跑可点');
+
+  const done = await render({ snapshot: planWith({ state: 'done' }) });
+  for (const label of [...ACTION_LABELS, '开始']) {
+    assert.equal(buttonOf(done, label), undefined, 'done 不该有：' + label);
+  }
+  assert.match(done.text, /这一份做完了，不再开对话。/);
 });
 
-// ---------- 「停」= 本轮结束后停 ----------
+// ---------- 「下一轮停止」= 本轮结束后停 ----------
 
-test('跑着三态：「停」下面有一行说明，排上之后文案变了', async () => {
+test('跑着三态：动作行下面有一行说明，排上之后文案变了、下一轮停止禁用', async () => {
   for (const state of ['running', 'worked', 'closing']) {
     const pending = await render({
       snapshot: planWith({ state, reason: null, reasonText: '', next: '', stopAfter: false }),
     });
-    const hint = pending.nodes.find((node) => node.props?.['data-rl-stop-hint'] === '1');
-    assert.ok(hint, state + ' 要有停的说明行');
-    assert.equal(textOf(hint), '这一轮照常收完，然后停住，不打断当前这一轮');
+    const hint = pending.nodes.find((node) => node.props?.['data-rl-actions-hint'] === '1');
+    assert.ok(hint, state + ' 要有动作说明行');
+    assert.equal(textOf(hint), '下一轮停止：这一轮收完再停；强制停止：立刻停住，这一轮作废');
+    assert.equal(enabledOf(pending, '下一轮停止'), true);
 
     const scheduled = await render({
       snapshot: planWith({ state, reason: null, reasonText: '', next: '', stopAfter: true }),
     });
-    const scheduledHint = scheduled.nodes.find((node) => node.props?.['data-rl-stop-hint'] === '1');
+    const scheduledHint = scheduled.nodes.find((node) => node.props?.['data-rl-actions-hint'] === '1');
     assert.ok(scheduledHint, state + ' 排上之后还要有说明行');
     assert.equal(textOf(scheduledHint), '已排：这一轮收完就停，不再开下一轮');
-    assert.equal(mainButtons(scheduled).length, 1, '说明行不许带出第二个主按钮');
+    assert.equal(enabledOf(scheduled, '下一轮停止'), false, '已经排上，不重复点');
+    assert.equal(enabledOf(scheduled, '强制停止'), true, '排了软停也可以强制停');
   }
 });
 
-test('ready / blocked / done 不显示「停」的说明行', async () => {
-  for (const state of ['ready', 'blocked', 'done']) {
+test('ready / done 不显示动作行；blocked 显示重跑说明', async () => {
+  for (const state of ['ready', 'done']) {
     const rendered = await render({ snapshot: planWith({ state, stopAfter: true }) });
-    const hint = rendered.nodes.find((node) => node.props?.['data-rl-stop-hint'] === '1');
-    assert.equal(hint, undefined, state + ' 不该有停的说明行');
-    assert.equal(rendered.text.includes('这一轮收完就停'), false);
+    assert.equal(
+      rendered.nodes.some((node) => node.props?.['data-rl-actions'] === '1'),
+      false,
+      state + ' 不该有动作行',
+    );
   }
+  const blocked = await render({ snapshot: planWith({ state: 'blocked', round: 1 }) });
+  const hint = blocked.nodes.find((node) => node.props?.['data-rl-actions-hint'] === '1');
+  assert.ok(hint, '停住时要有动作说明行');
+  assert.equal(textOf(hint), '重跑这一轮：用新会话重跑第 1 轮；被放弃的一轮不归档、不占轮号');
 });
 
-// ---------- 「强制停」= 放弃这一轮 ----------
+// ---------- 「强制停止」= 放弃这一轮 ----------
 
-test('跑着三态有「强制停」次要入口；其它状态没有，主按钮仍只有一个', async () => {
+test('跑着三态：强制停止和下一轮停止同一档、三个按钮等宽；停住时强制停止禁用', async () => {
   for (const state of ['running', 'worked', 'closing']) {
     const rendered = await render({ snapshot: planWith({ state, reason: null, reasonText: '', next: '' }) });
-    const entry = rendered.nodes.find((node) => node.props?.['data-rl-force-stop'] === '1');
-    assert.ok(entry, state + ' 要有强制停入口');
-    assert.ok(rendered.text.includes('这一轮不等收尾'), '入口旁边要说明它不等收尾');
-    const main = mainButtons(rendered);
-    assert.equal(main.length, 1, state + ' 主按钮仍只有一个');
-    assert.notEqual(entry.props.style, main[0].props.style, '强制停不占主按钮位');
+    const entry = buttonOf(rendered, '强制停止');
+    assert.ok(entry, state + ' 要有强制停止按钮');
+    assert.equal(enabledOf(rendered, '强制停止'), true, state + ' 强制停止可点');
+    for (const button of actionButtons(rendered)) {
+      assert.equal(button.props.style.flex, '1 1 0', '三个按钮等宽');
+      assert.equal(button.props.style.fontSize, 12, '三个按钮同一档字号');
+    }
   }
-  for (const state of ['ready', 'blocked', 'done']) {
+  for (const state of ['blocked', 'ready', 'done']) {
     const rendered = await render({ snapshot: planWith({ state }) });
-    const entry = rendered.nodes.find((node) => node.props?.['data-rl-force-stop'] === '1');
-    assert.equal(entry, undefined, state + ' 不该有强制停');
+    assert.equal(enabledOf(rendered, '强制停止'), false, state + ' 强制停止不可点');
   }
 });
 
-test('点「强制停」先展开确认：取消不发请求，确认后请求带 force: true 并显示结果', async () => {
+test('点「强制停止」先展开确认：取消不发请求，确认后请求带 force: true 并显示结果', async () => {
   const client = await loadPanel();
   const stub = stubFetch({ ok: true, text: '第 3 轮：强制停住了——这一轮被放弃。' });
   try {
@@ -259,7 +294,7 @@ test('点「强制停」先展开确认：取消不发请求，确认后请求�
       snapshot: planWith({ state: 'running', reason: null, reasonText: '', next: '' }),
     });
 
-    const opened = await panel.click('强制停');
+    const opened = await panel.click('强制停止');
     assert.ok(
       opened.text.includes('这一轮不等收尾，已勾项不会归档，会话不会被停掉'),
       '确认行要写清三件事',
@@ -268,10 +303,10 @@ test('点「强制停」先展开确认：取消不发请求，确认后请求�
 
     const cancelled = await panel.click('取消');
     assert.equal(actionCalls(stub.calls).length, 0, '取消一个请求都不发');
-    assert.equal(cancelled.text.includes('确认强制停'), false, '取消后确认行收起');
+    assert.equal(cancelled.text.includes('确认强制停止'), false, '取消后确认行收起');
 
-    await panel.click('强制停');
-    const confirmed = await panel.click('确认强制停');
+    await panel.click('强制停止');
+    const confirmed = await panel.click('确认强制停止');
     const calls = actionCalls(stub.calls);
     assert.equal(calls.length, 1, '确认只发一条请求');
     assert.deepEqual(calls[0].body, { action: 'stop', doc: PLAN_PATH, force: true });
@@ -287,7 +322,7 @@ test('面板没有「取消这一轮」「打断」这类入口', async () => {
   for (const banned of ['取消这一轮', '打断', '取消本轮', '停止会话']) {
     assert.equal(labels.some((label) => label.includes(banned)), false, '不许出现入口：' + banned);
   }
-  assert.equal(mainButtons(rendered).length, 1, '主按钮仍只有一个');
+  assert.equal(actionButtons(rendered).length, 3, '三个动作同在');
 });
 
 // ---------- 当前轮对照 ----------
@@ -327,7 +362,7 @@ test('等待输入只做细节，不改活动结论', async () => {
   assert.equal(valueOf(rows, '对齐结果'), '对齐正常');
 });
 
-test('未对齐：只提示，给人一个手动重跑入口，不出现自动处置按钮', async () => {
+test('未对齐：只提示，不自动处置；还在跑时重跑保持禁用', async () => {
   const monitor = makeMonitor({
     state: 'running',
     status: 'inactive',
@@ -336,7 +371,7 @@ test('未对齐：只提示，给人一个手动重跑入口，不出现自动�
     alignment: {
       code: 'mismatch',
       text: '文档与会话未对齐',
-      hint: '文档仍绑定第 1 轮，这一轮不会自己收尾：点「重跑这一轮」用新会话重开，或点「强制停」只停住；插件不会自动处理。',
+      hint: '文档仍绑定第 1 轮，这一轮不会自己收尾：先点「强制停止」停住，再点「重跑这一轮」用新会话重开；插件不会自动处理。',
       attention: true,
     },
   });
@@ -345,10 +380,9 @@ test('未对齐：只提示，给人一个手动重跑入口，不出现自动�
   assert.equal(valueOf(rows, '对应会话'), '未活动（当前没有活动 Agent（不等于会话永久停止））');
   assert.equal(valueOf(rows, '对齐结果'), '文档与会话未对齐');
   assert.ok(rendered.text.includes('插件不会自动处理'), '要说明不自动纠偏');
-  assert.ok(
-    rendered.buttons.some((entry) => textOf(entry.children).includes('重跑这一轮')),
-    '给人一个手动重跑入口',
-  );
+  assert.ok(rendered.text.includes('先点「强制停止」'), '要给出两步手动出路');
+  assert.equal(enabledOf(rendered, '重跑这一轮'), false, 'running 期间重跑不可点');
+  assert.equal(enabledOf(rendered, '强制停止'), true, '强制停止可点');
   const alignmentRow = rows.find((row) => row.label === '对齐结果');
   assert.equal(alignmentRow.style.color, 'var(--dsw-alias-state-error-primary)', '未对齐用高对比色');
   const labels = rendered.buttons.map((entry) => textOf(entry.children));
@@ -395,143 +429,63 @@ test('停法徽标：blocked 带原因，排了软停显示「已排本轮后停
   );
 });
 
-// ---------- 强制停之后主按钮叫「重跑这一轮」 ----------
+// ---------- 停住之后重跑这一轮 ----------
 
-test('强制停之后主按钮叫「重跑这一轮」，点它发的仍是 resume', async () => {
+test('停住之后「重跑这一轮」可点，点它发的仍是 resume', async () => {
   const client = await loadPanel();
-  const stub = stubFetch({ ok: true, text: '恢复了：第 1 轮，下一拍开跑。' });
+  const stub = stubFetch({ ok: true, text: '重跑了：第 1 轮，下一拍开跑。' });
   try {
     const panel = createLivePanel(client, {
       snapshot: planWith({
         state: 'blocked',
         reason: 'human-force-stop',
         reasonText: '人强制停止',
-        next: '这一轮被放弃了：没归档、没加轮号。想接着跑就点「恢复」，会用新会话重跑这一轮。',
+        next: '这一轮被放弃了：没归档、没加轮号。想接着跑就点「重跑这一轮」，会用新会话重跑这一轮。',
         round: 1,
       }),
     });
     const view = panel.view();
-    assert.ok(
-      view.buttons.some((entry) => textOf(entry.children).trim() === '重跑这一轮'),
-      '主按钮要叫「重跑这一轮」',
-    );
-    assert.ok(view.text.includes('用新会话重跑第 1 轮'), '按钮下面要写清是重跑第 1 轮');
+    assert.equal(enabledOf(view, '重跑这一轮'), true);
+    assert.ok(view.text.includes('用新会话重跑第 1 轮'), '说明行要写清是第 1 轮');
     assert.ok(view.text.includes('不归档、不占轮号'), '写清被放弃的一轮不归档');
 
     await panel.click('重跑这一轮');
     const calls = actionCalls(stub.calls);
     assert.equal(calls.length, 1);
     assert.deepEqual(calls[0].body, { action: 'resume', doc: PLAN_PATH });
-    assert.ok(panel.view().text.includes('恢复了'));
+    assert.ok(panel.view().text.includes('重跑了'));
   } finally {
     stub.restore();
   }
 });
 
-// ---------- 未对齐时一键重跑这一轮 ----------
+// ---------- 重跑的可用条件 ----------
 
-function mismatchMonitor(alignment = null) {
-  return makeMonitor({
-    state: 'running',
-    status: 'inactive',
-    label: '未活动',
-    detail: '当前没有活动 Agent（不等于会话永久停止）',
-    alignment:
-      alignment || {
-        code: 'mismatch',
-        text: '文档与会话未对齐',
-        hint: '文档仍绑定第 1 轮，这一轮不会自己收尾：点「重跑这一轮」用新会话重开，或点「强制停」只停住；插件不会自动处理。',
-        attention: true,
-      },
-  });
-}
-
-test('「重跑这一轮」只在 running + 未对齐时出现', async () => {
-  const mismatch = { code: 'mismatch', text: '文档与会话未对齐', hint: '', attention: true };
-  const normal = { code: 'normal', text: '对齐正常', hint: '', attention: false };
-  const unknown = { code: 'unknown', text: '会话状态未知', hint: '', attention: true };
+test('「重跑这一轮」只在停住、且会话没在跑时可用', async () => {
   const cases = [
-    ['running', mismatch, true],
-    ['running', normal, false],
-    ['running', unknown, false],
-    ['worked', mismatch, false],
-    ['closing', mismatch, false],
-    ['blocked', mismatch, false],
-    ['done', mismatch, false],
+    ['running', 'inactive', false, 'running 还在跑'],
+    ['worked', 'inactive', false, 'worked 还没收尾'],
+    ['closing', 'inactive', false, 'closing 还没收尾'],
+    ['blocked', 'none', true, '停住且没有会话'],
+    ['blocked', 'inactive', true, '停住且会话未活动'],
+    ['blocked', 'active', false, '停住但会话还在跑'],
+    ['blocked', 'unknown', false, '读不到会话是否停了'],
   ];
-  for (const [state, alignment, expected] of cases) {
-    const rendered = await render({ snapshot: planWith({ state, monitor: makeMonitor({ state, alignment }) }) });
-    const entry = rendered.nodes.find((node) => node.props?.['data-rl-rerun'] === '1');
-    assert.equal(Boolean(entry), expected, state + ' + ' + alignment.code + ' 的重跑入口');
-  }
-});
-
-test('一键重跑：确认后先 stop(force) 再 resume；取消一个请求都不发', async () => {
-  const client = await loadPanel();
-  const stub = stubFetch((call) =>
-    call.body?.action === 'stop'
-      ? { ok: true, text: '第 1 轮：强制停住了。' }
-      : { ok: true, text: '恢复了：第 1 轮，下一拍开跑。' },
-  );
-  try {
-    const panel = createLivePanel(client, {
-      snapshot: planWith({ state: 'running', round: 1, monitor: mismatchMonitor() }),
-    });
-
-    const opened = await panel.click('重跑这一轮');
-    assert.ok(opened.text.includes('这一轮会被放弃'), '确认行要说清这一轮被放弃');
-    assert.ok(opened.text.includes('旧会话不会被取消'), '确认行要说清旧会话不动');
-    assert.ok(opened.text.includes('用新会话重跑第 1 轮'), '确认行要说清重跑第几轮');
-    assert.equal(actionCalls(stub.calls).length, 0, '只点开确认不发请求');
-
-    const cancelled = await panel.click('取消');
-    assert.equal(actionCalls(stub.calls).length, 0, '取消一个请求都不发');
-    assert.equal(cancelled.text.includes('确认重跑'), false, '取消后确认行收起');
-
-    await panel.click('重跑这一轮');
-    const done = await panel.click('确认重跑');
-    const calls = actionCalls(stub.calls);
-    assert.equal(calls.length, 2, '先停后恢复');
-    assert.deepEqual(calls[0].body, { action: 'stop', doc: PLAN_PATH, force: true });
-    assert.deepEqual(calls[1].body, { action: 'resume', doc: PLAN_PATH });
-    assert.ok(done.text.includes('恢复了'), '把服务端原文显示出来');
-  } finally {
-    stub.restore();
-  }
-});
-
-test('一键重跑：stop 失败不发 resume；resume 失败时停住等人再点', async () => {
-  const client = await loadPanel();
-
-  const stopFails = stubFetch({ ok: false, text: '没停下来：文档不合法。' });
-  try {
-    const panel = createLivePanel(client, {
-      snapshot: planWith({ state: 'running', round: 1, monitor: mismatchMonitor() }),
-    });
-    const opened = await panel.click('重跑这一轮');
-    assert.ok(opened.text.includes('这一轮会被放弃'));
-    const failed = await panel.click('确认重跑');
-    const calls = actionCalls(stopFails.calls);
-    assert.equal(calls.length, 1, 'stop 失败就不再发 resume');
-    assert.ok(failed.text.includes('没停下来'), '显示服务端原文');
-  } finally {
-    stopFails.restore();
+  for (const [state, status, expected, why] of cases) {
+    const monitor = makeMonitor({ state, status, label: status, detail: '' });
+    const rendered = await render({ snapshot: planWith({ state, monitor }) });
+    assert.equal(enabledOf(rendered, '重跑这一轮'), expected, why);
   }
 
-  const resumeFails = stubFetch((call) =>
-    call.body?.action === 'stop' ? { ok: true, text: '第 1 轮：强制停住了。' } : { ok: false, text: '没恢复：写不进文档。' },
-  );
-  try {
-    const panel = createLivePanel(client, {
-      snapshot: planWith({ state: 'running', round: 1, monitor: mismatchMonitor() }),
-    });
-    await panel.click('重跑这一轮');
-    const failed = await panel.click('确认重跑');
-    assert.ok(failed.text.includes('已经停住，但没恢复'), '说清停住了但没恢复');
-    assert.equal(actionCalls(resumeFails.calls).length, 2, '两条请求都发了');
-  } finally {
-    resumeFails.restore();
-  }
+  const ready = await render({ snapshot: planWith({ state: 'ready' }) });
+  assert.equal(buttonOf(ready, '重跑这一轮'), undefined, 'ready 没有动作行');
+
+  const active = await render({
+    snapshot: planWith({ state: 'blocked', monitor: makeMonitor({ state: 'blocked', status: 'active' }) }),
+  });
+  const hint = active.nodes.find((node) => node.props?.['data-rl-actions-hint'] === '1');
+  assert.ok(hint);
+  assert.match(textOf(hint), /会话还在运行/, '会话还在跑时要说清为什么点不了');
 });
 
 test('收尾后等待下一轮：旧会话不挂在第 N 轮下面', async () => {
@@ -607,10 +561,12 @@ test('等待块：命令原文、已等时长、上次退出码都在，「还�
   assert.ok(rendered.text.includes('退出码 1'), '上次退出码');
   assert.ok(rendered.text.includes('还在等'));
   assert.equal(rendered.text.includes('条件坏了'), false);
-  // 主按钮还是「停」：等待块不改主按钮。
-  const main = mainButtons(rendered);
-  assert.equal(main.length, 1);
-  assert.equal(textOf(main[0].children).trim(), '停');
+  // 动作行还是跑着三态那三个：等待块不改动作行。
+  assert.deepEqual(
+    actionButtons(rendered).map((entry) => textOf(entry.children).trim()),
+    ACTION_LABELS,
+  );
+  assert.equal(enabledOf(rendered, '下一轮停止'), true);
 });
 
 test('等待块三态：已满足 / 条件坏了（带最后几行输出）', async () => {
@@ -719,14 +675,14 @@ test('清单：已完成在上、待做在下，勾选符与两段顺序都对',
   assert.ok(text.indexOf('归档二') < text.indexOf('归档一'), '归档按归档顺序倒序接在后面');
 });
 
-test('清单块排在主按钮之后；空段不画，活跃清单为空时给一行说明', async () => {
+test('清单块排在动作行之后；空段不画，活跃清单为空时给一行说明', async () => {
   const rendered = await render({ snapshot: planWith() });
   const block = checklistBlock(rendered);
   assert.ok(block);
-  const main = mainButtons(rendered)[0];
-  assert.ok(main, 'blocked 有「恢复」主按钮');
+  const actions = rendered.nodes.find((node) => node.props?.['data-rl-actions'] === '1');
+  assert.ok(actions, 'blocked 有动作行');
   const nodes = rendered.nodes;
-  assert.ok(nodes.indexOf(main) >= 0 && nodes.indexOf(main) < nodes.indexOf(block), '主按钮节点在清单块之前');
+  assert.ok(nodes.indexOf(actions) >= 0 && nodes.indexOf(actions) < nodes.indexOf(block), '动作行在清单块之前');
 
   // 只有待做：不画一个只有标题的「已完成」空段。
   const onlyTodo = await render({

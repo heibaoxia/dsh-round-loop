@@ -232,20 +232,26 @@ test('ready 且在窗口内：还是「开始」', async () => {
   assert.doesNotMatch(rendered.text, /窗口外：/);
 });
 
-test('running 且窗口已结束：说清这一轮照常收完，停按钮还在', async () => {
+test('running 且窗口已结束：说清这一轮照常收完，下一轮停止还在', async () => {
   const rendered = await renderPanel(await loadPanel(), {
     snapshot: snapshotOf({ state: 'running', round: 3, window: OUTSIDE_VIEW, stopAfter: false }),
   });
   assert.match(rendered.text, /窗口已结束：这一轮照常收完，下一轮等 18:00/);
-  assert.equal(rendered.buttons.some((entry) => textOf(entry.children).trim() === '停'), true);
+  assert.equal(
+    rendered.buttons.some((entry) => textOf(entry.children).trim() === '下一轮停止'),
+    true,
+  );
 });
 
-test('blocked：仍显示原因与恢复，不用窗口文案暗示会自动恢复', async () => {
+test('blocked：仍显示原因与重跑这一轮，不用窗口文案暗示会自动恢复', async () => {
   const rendered = await renderPanel(await loadPanel(), {
     snapshot: snapshotOf({ state: 'blocked', round: 2, reason: 'human-stop', window: OUTSIDE_VIEW }),
   });
   assert.match(rendered.text, /卡住原因：人叫停/);
-  assert.equal(rendered.buttons.some((entry) => textOf(entry.children).trim() === '恢复'), true);
+  assert.equal(
+    rendered.buttons.some((entry) => textOf(entry.children).trim() === '重跑这一轮'),
+    true,
+  );
   assert.doesNotMatch(rendered.text, /自动开跑|窗口已结束/);
 });
 

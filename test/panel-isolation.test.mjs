@@ -242,10 +242,10 @@ test('空状态：钉住一行 + 状态区，只给选择文档入口，新对�
   assert.equal(settings.props.disabled, true);
   assert.match(rendered.text, /先选择文档/);
   assert.match(String(settings.props.title), /先点「选择文档」/);
-  // 空状态没有主按钮（「开始 / 停 / 恢复」一个都不出现）。
+  // 空状态没有动作按钮（开始 / 下一轮停止 / 强制停止 / 重跑这一轮 一个都不出现）。
   const labels = rendered.buttons.map((entry) => String(entry.children?.[0] ?? '').trim());
-  for (const label of ['开始', '停', '恢复']) {
-    assert.equal(labels.includes(label), false, '空状态不该有主按钮：' + label);
+  for (const label of ['开始', '下一轮停止', '强制停止', '重跑这一轮']) {
+    assert.equal(labels.includes(label), false, '空状态不该有动作按钮：' + label);
   }
   // 没有文档列表：一条 li 都没有。
   assert.equal(rendered.nodes.filter((node) => node.type === 'li').length, 0);

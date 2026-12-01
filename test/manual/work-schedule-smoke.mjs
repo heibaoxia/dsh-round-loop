@@ -130,7 +130,7 @@ function panelOf(state, settings = null) {
   const rendered = renderPanel(client, { snapshot: payload, ...(settings ? { dialog: 'schedule', settingsView: settings } : {}) });
   const main = rendered.buttons
     .map((entry) => textOf(entry.children).trim())
-    .filter((text) => ['开始', '停', '恢复'].includes(text));
+    .filter((text) => ['开始', '下一轮停止', '强制停止', '重跑这一轮'].includes(text));
   return { text: rendered.text, main };
 }
 
@@ -237,7 +237,7 @@ try {
   check('原因没被改', blockedAfter.reason, 'human-stop');
   const blockedPanel = panelOf(blockedAfter);
   line('面板主按钮', JSON.stringify(blockedPanel.main));
-  check('blocked 仍给「恢复」', blockedPanel.main.join('/'), '恢复');
+  check('blocked 仍给「重跑这一轮」', blockedPanel.main.join('/'), '重跑这一轮');
   check('blocked 不写「自动开跑」', /自动开跑|窗口已结束/.test(blockedPanel.text), false);
   line('状态块', blockText(docPath).replace(/\n/g, ' | '));
   line('保存后的时间表', JSON.stringify(readSettings({ dir: workspace.configDir }).settings.schedule));

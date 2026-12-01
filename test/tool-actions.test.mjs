@@ -65,7 +65,7 @@ test('stop 带 force：立刻写 blocked(human-force-stop)，会话与清单都�
   });
 });
 
-test('stop：ready 时立刻写 blocked(human-stop)，resume 能接着跑', async () => {
+test('stop：ready 时立刻写 blocked(human-stop)，resume 能接着跑（面板叫重跑这一轮）', async () => {
   await withTool(async ({ tool, workspace }) => {
     const docPath = makeDoc(workspace.dir, 'plan.md', { state: 'ready', round: 2, items: ['- [ ] 一', '- [ ] 二'] });
     saveConfig(workspace.configDir, docPath, { open: '推进 {{doc}}', close: '收尾 {{doc}}' });
@@ -77,7 +77,7 @@ test('stop：ready 时立刻写 blocked(human-stop)，resume 能接着跑', asyn
     assert.equal(after.block.reason, 'human-stop');
 
     const resumed = await tool.execute({ action: 'resume', doc: docPath });
-    assert.match(resumed.text, /恢复了/);
+    assert.match(resumed.text, /重跑了/);
     assert.equal(inspect(docPath).state, 'ready');
     assert.equal(inspect(docPath).block.reason, null);
   });
