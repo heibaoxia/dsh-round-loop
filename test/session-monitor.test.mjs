@@ -124,7 +124,8 @@ test('对齐：running 的三条分支（没会话 / 活动 / 未活动）', () 
   assert.equal(mismatch.code, 'mismatch');
   assert.equal(mismatch.text, '文档与会话未对齐');
   assert.equal(mismatch.attention, true);
-  assert.match(mismatch.hint, /不会自动改文档/);
+  assert.match(mismatch.hint, /不会自动处理/);
+  assert.match(mismatch.hint, /重跑这一轮/);
 });
 
 test('对齐：running + 会话状态未知 → 未知，不等于停止', () => {
